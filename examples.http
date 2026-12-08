@@ -105,7 +105,7 @@ POST {{host}}/api/refresh-route
 Content-Type: application/json
 X-Api-Key: {{apiKey}}
 
-### panel.js：面板 bundle（不鉴权，net-console 用它探活）
+### panel.js：面板 bundle（不鉴权，console 用它探活）
 GET {{host}}/panel.js
 
 ### 统一响应 envelope

@@ -56,7 +56,7 @@ api_key: "填了才启用鉴权"
 
 写方法（POST/PUT/PATCH/DELETE）另有两道 CSRF 兜底，挡浏览器跨站「简单请求」：
 
-- `Content-Type` 必须是 `application/json`，否则 415 —— **配了 key 也一样校验**（net-console 反代会代为注入 key，
+- `Content-Type` 必须是 `application/json`，否则 415 —— **配了 key 也一样校验**（console 反代会代为注入 key，
   光有 key 挡不住经壳打来的跨站请求）。`/api/rules/sync`、`/api/refresh-route` 虽无 body，调用方也要带这个头。
 - 未配 `api_key` 时，额外比对 `Origin`/`Referer` 与 `Host`，跨站返回 403；两个头都没有则放行（curl 等）。
 
@@ -64,11 +64,11 @@ api_key: "填了才启用鉴权"
 
 ## Web Components 面板
 
-前端按面板契约（net-console 仓库 `docs/panel-contract.md`）构建成单文件自包含 ES module：
+前端按面板契约（console 仓库 `docs/panel-contract.md`）构建成单文件自包含 ES module：
 
 - `GET /panel.js` — 注册 `<tp-card>`（只读摘要）和 `<tp-panel>`（完整管理页），响应 `Cache-Control: no-cache`
 - `GET /` — standalone 宿主页，加载 `/panel.js` 并挂载 `<tp-panel api-base="/api">`
-- 两个元素都用 open shadow DOM，样式（Pico v2 conditional + joy tokens）全部内联进 shadow，可被 net-console 直接嵌入：
+- 两个元素都用 open shadow DOM，样式（Pico v2 conditional + joy tokens）全部内联进 shadow，可被 console 直接嵌入：
 
 ```html
 <script type="module" src="/tp/panel.js"></script>

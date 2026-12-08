@@ -202,7 +202,7 @@ func TestWriteGuard_SameOriginAndHeaderlessAllowed(t *testing.T) {
 }
 
 // 配了 key 之后不再卡同源：浏览器跨站带不上 X-Api-Key，鉴权本身即更强的防护，
-// 继续卡同源会挡掉 net-console 这类反代宿主。但 Content-Type 仍然要求 JSON。
+// 继续卡同源会挡掉 console 这类反代宿主。但 Content-Type 仍然要求 JSON。
 func TestWriteGuard_WithKey_OriginIgnoredButContentTypeStillEnforced(t *testing.T) {
 	app := testApp(t)
 	app.config.ApiKey = "s3cret"
@@ -246,7 +246,7 @@ func TestWriteGuard_ReadMethodsUnaffected(t *testing.T) {
 // --- 路由边界：静态开放、API 关闭 ---
 
 // 用 buildRouter（与 App.Run 同一份路由树）守住边界：配了 api_key 之后，
-// /panel.js 与宿主页必须仍然可匿名访问（net-console 靠 /panel.js 探活），而 /api/* 必须关闭。
+// /panel.js 与宿主页必须仍然可匿名访问（console 靠 /panel.js 探活），而 /api/* 必须关闭。
 func TestBuildRouter_StaticOpenAPIClosed(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	app := testApp(t)

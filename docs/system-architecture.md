@@ -441,7 +441,7 @@ POST/PUT/PATCH/DELETE 额外过两道（形状对齐 dns-switchy 的 `guardWrite
 1. **`Content-Type` 必须是 `application/json`**（忽略 `charset` 等参数），否则 415 + `code: unsupported_media_type`。
    **始终生效，配了 `api_key` 也不跳过** —— 跨站「简单请求」只能把 Content-Type 设成
    `text/plain` / `application/x-www-form-urlencoded` / `multipart/form-data`，要求 JSON 即可逼出预检，
-   而本服务不回 CORS 头。这条不能省：net-console 反代会**代为注入 api-key**，
+   而本服务不回 CORS 头。这条不能省：console 反代会**代为注入 api-key**，
    所以「配了 key」挡不住经壳打过来的跨站简单请求。
 2. **未配 `api_key` 时**再比对 `Origin`（优先）/`Referer` 的 host 与请求 `Host`，不一致返回 403 + `code: forbidden`。
    两个头都没有时放行（curl 等非浏览器客户端）。配了 key 之后不再校验同源：浏览器跨站请求
@@ -468,7 +468,7 @@ PUT 必定预检），但校验按方法统一加，不针对具体路径。注�
 
 | 方法 | 路径 | 说明 |
 |------|------|------|
-| GET | `/panel.js` | 面板 bundle，`Cache-Control: no-cache`，不鉴权（net-console 用它探活） |
+| GET | `/panel.js` | 面板 bundle，`Cache-Control: no-cache`，不鉴权（console 用它探活） |
 | GET | `/` | standalone 宿主页，加载 `/panel.js` 并挂 `<tp-panel api-base="/api">` |
 
 `/panel.js` 由 `servePanelJS()` 中间件处理，必须注册在 `static.Serve` 之前，否则静态中间件会先命中该文件、拿不到 no-cache 头。
@@ -477,7 +477,7 @@ PUT 必定预检），但校验按方法统一加，不针对具体路径。注�
 
 ## 前端
 
-框架：Preact 10（单一 `preact` 依赖），hooks 从 `preact/hooks` 导入。按面板契约（net-console 仓库
+框架：Preact 10（单一 `preact` 依赖），hooks 从 `preact/hooks` 导入。按面板契约（console 仓库
 `docs/panel-contract.md`）用 Vite lib 模式构建成**单文件自包含 ES module** `server/web/panel.js`，
 由 Go 二进制通过 `embed.FS` 嵌入。开发时 Vite dev server（:3000）将 `/api` 代理到 `:1444`。
 
@@ -498,7 +498,7 @@ PUT 必定预检），但校验按方法统一加，不针对具体路径。注�
 不选「把映射挪到 `.pico` 容器」的原因：Pico 有 9 个变量的值是 `var(--pico-primary*)`
 （`primary-border`、`switch-checked-background-color`、`form-element-focus-color` 等），
 它们在 `:host` 上就完成了变量代入，只覆盖容器的话背景色变了但边框/开关/聚焦圈仍是 azure。
-（见 net-console `docs/panel-contract.md`「特异性陷阱」。）
+（见 console `docs/panel-contract.md`「特异性陷阱」。）
 `api-base` 在 `connectedCallback` 读取一次；`customElements.get()` 守卫防重复注册。
 
 鉴权：请求自动带 `localStorage['tp.apiKey']` 作为 `X-Api-Key`；收到 401/403 时 `ApiProvider` 改渲染
@@ -512,7 +512,7 @@ portal/src/
 │   └── styles.ts                     # 取 shadow.css 的编译结果作为注入串
 ├── styles/
 │   ├── shadow.css                    # @layer pico, joy —— 分层引入下面三者
-│   ├── tokens.css                    # vendor 自 net-console（权威版在那边）
+│   ├── tokens.css                    # vendor 自 console（权威版在那边）
 │   └── panel.css                     # 组件自有样式
 ├── components/
 │   ├── TpCard.tsx                    # card 内容

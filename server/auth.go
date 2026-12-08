@@ -35,7 +35,7 @@ func apiKeyAuth(app *App) gin.HandlerFunc {
 //
 //  1. Content-Type 必须是 application/json —— **始终生效，配了 api_key 也不跳过**。
 //     跨站「简单请求」只能把 Content-Type 设成 text/plain 等三种之一，要求 JSON 即可
-//     逼出预检、而我们不回 CORS 头。这条不能省：net-console 反代会代为注入 api-key，
+//     逼出预检、而我们不回 CORS 头。这条不能省：console 反代会代为注入 api-key，
 //     所以「配了 key」并不能挡住经壳打过来的跨站简单请求。
 //  2. 未配 api_key 时补同源校验 —— 那是无鉴权服务的兜底。配了 key 之后不再校验：
 //     浏览器跨站请求带不上自定义头 X-Api-Key，鉴权本身就是更强的防护，

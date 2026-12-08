@@ -29,7 +29,7 @@ npm run lint                # ESLint 9，--max-warnings 0
 
 # 直连已开启鉴权的真实后端（dev 代理注入 X-Api-Key）
 PORTAL_API_TARGET=http://192.168.2.1:1444 \
-PORTAL_API_KEY=$(../../infra/ops/net-console-dev-env.sh transparent-proxy) \
+PORTAL_API_KEY=$(../../infra/ops/console-dev-env.sh transparent-proxy) \
 npm run dev
 ```
 
@@ -59,7 +59,7 @@ bash scripts/build-release.sh --version v1.0.0     # linux/arm64 单二进制
 ## CI / 部署
 
 Woodpecker（`.woodpecker.yaml`，push 到 `master`）：构建 x86_64 ipk（含 UPX）→ 只把服务 ipk 和 `deploy/openwrt/ci-deploy.sh` 传到路由器执行 → Bark 通知。CI 不跑测试。
-- 不装 luci-app（net-console ADR-0005：LuCI 入口退役），但仍构建防烂。
+- 不装 luci-app（console ADR-0005：LuCI 入口退役），但仍构建防烂。
 - 部署逻辑必须放在 `ci-deploy.sh` 里：内联一行 ssh 要穿过 CI sh 与 busybox ash 两层引号，实测会崩。
 - 传包前清空 `/tmp/tp-deploy`，否则 opkg 一次收到多个 ipk 会段错误。
 - 版本号是 `0.0.0-<sha8>`，必须 `--force-downgrade`，否则 opkg 以"已是最新"拒装且返回 0。
@@ -76,7 +76,7 @@ Woodpecker（`.woodpecker.yaml`，push 到 `master`）：构建 x86_64 ipk（含
 - `api.go`：全部路由在 `/api/` 下；响应信封 `{"code", "message", "data"}`，`code` 为 `ok` 或错误码（`invalid_request`、`unauthorized`、`internal_error` 等）
 - `auth.go`：
   - `X-Api-Key` 中间件作用于全部 `/api/*`，`api_key` 为空则不鉴权
-  - `writeGuard`：写方法要求 `Content-Type: application/json`（415，**配了 key 也校验**——net-console 反代会代注 key，挡不住经壳打来的跨站简单请求）；未配 key 时另校验 Origin/Referer 同源（403）
+  - `writeGuard`：写方法要求 `Content-Type: application/json`（415，**配了 key 也校验**——console 反代会代注 key，挡不住经壳打来的跨站简单请求）；未配 key 时另校验 Origin/Referer 同源（403）
 - `web.go`：`/panel.js` 单列为 `Cache-Control: no-cache` 路由，必须注册在静态中间件之前，否则拿不到该头
 
 ### nft 文件
@@ -84,11 +84,11 @@ Woodpecker（`.woodpecker.yaml`，push 到 `master`）：构建 x86_64 ipk（含
 - 运行时由模板渲染：`proxy.nft`（tproxy 链，用配置的端口/mark）、`transparent.nft`（mangle 挂钩，用配置的 LAN 接口）、`set.nft`（set 定义）
 
 ### 前端（`portal/src/`）
-按面板契约（net-console 仓库 `docs/panel-contract.md`）产出单文件自包含 ES module。
+按面板契约（console 仓库 `docs/panel-contract.md`）产出单文件自包含 ES module。
 - `panel.tsx` 注册 `<tp-card>`（只读摘要，不放代理开关——误碰代价大）与 `<tp-panel>`（代理开关、规则同步、设置、规则集）
 - `wc/define.ts`：custom element 基类，open shadow DOM、挂载时读 `api-base`、防重复注册
 - `styles/shadow.css` 用 `@layer pico, joy` 分层引入 Pico conditional + tokens + panel.css，经 `wc/styles.ts` 以 `?inline` 注入 shadow。**必须分层**：Pico 主题块选择器 `:host(:not([data-theme=dark]))`（0,2,0）压过 tokens 的裸 `:root,:host`（0,1,0），只调引入顺序无效
-- `styles/tokens.css` vendor 自 net-console `assets/tokens.css`，权威版在那边，勿在此改
+- `styles/tokens.css` vendor 自 console `assets/tokens.css`，权威版在那边，勿在此改
 - `lib/api/client.ts` 自动带 `X-Api-Key`（`localStorage['tp.apiKey']`）；`ApiProvider` 在 401/403 时切到 `ApiKeyForm`，提交后重挂载重试
 - 产物必须是 `server/web/panel.js` 单文件 + `index.html` 宿主页，无额外 chunk、无独立 CSS（`build:verify` 会卡住违规）
 

@@ -1,7 +1,7 @@
 /* 组件自有样式，全部注入 shadow root。
  * Pico 用 conditional 构建（作用域 .pico），它不给 .pico 容器本身设基础排版，这里补齐。
  *
- * 版式一律按 net-console/docs/visual-language.md 的刻度来：页面骨架（§5）、区块（§6）、
+ * 版式一律按 console/docs/visual-language.md 的刻度来：页面骨架（§5）、区块（§6）、
  * 两档控件（§7）、徽章（§9）、表单（§10）、列表（§11）、状态呈现（§12）。
  * 尺寸用 rem 而不是 em —— rem 锚定宿主文档根，:host 又被钉成 1rem，所以 rem 值就是
  * 规范里那套「相对宿主 1em」的刻度；写 em 会被下面 .pico 的 0.9rem 再乘一次。 */

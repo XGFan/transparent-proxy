@@ -7,7 +7,7 @@
 # `/bin/sh: syntax error: unterminated quoted string`。放进脚本就没有转义问题，
 # 也让"服务真的起来了没有"这种判断有地方写清楚。
 #
-# 只装服务 ipk，**不装 luci-app**（net-console ADR-0005：LuCI 入口退役，统一入口
+# 只装服务 ipk，**不装 luci-app**（console ADR-0005：LuCI 入口退役，统一入口
 # 是控制台；luci-app 仍被 CI 构建以防烂，需要菜单入口时手动 opkg install 产物）。
 # 失败自动装回上一个验证通过的 ipk（lastgood，与 exit-pin/dns-switchy 同骨架）。
 set -eu

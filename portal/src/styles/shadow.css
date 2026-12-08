@@ -11,7 +11,7 @@
  * 背景色变了、边框/开关/聚焦圈还是 azure。压层能让整条派生链一起跟着走，
  * 且 Pico 以后新增派生变量也不用回来补名单。
  *
- * 详见 net-console docs/panel-contract.md「特异性陷阱」。 */
+ * 详见 console docs/panel-contract.md「特异性陷阱」。 */
 @layer pico, joy;
 
 @import '@picocss/pico/css/pico.conditional.min.css' layer(pico);
