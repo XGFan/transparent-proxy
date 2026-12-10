@@ -8,14 +8,19 @@ const embeddedFrontendOutDir = path.resolve(__dirname, '../server/web');
 
 /**
  * lib 模式不处理 index.html，这里把开发用的 index.html 复用为 standalone 宿主页：
- * 只把 dev 的模块入口换成构建产物 /panel.js，避免两份 HTML 漂移。
+ * 把 dev 模块入口换成 /panel.js，并把 tokens.css 内联进页面（不产出独立 CSS），避免两份 HTML 漂移。
  */
 function emitStandaloneHost(): Plugin {
   return {
     name: 'tp-emit-standalone-host',
     apply: 'build',
     generateBundle() {
+      const tokensCss = readFileSync(path.resolve(__dirname, 'src/styles/tokens.css'), 'utf-8');
       const html = readFileSync(path.resolve(__dirname, 'index.html'), 'utf-8')
+        .replace(
+          '<link rel="stylesheet" href="/src/styles/tokens.css" />',
+          () => `<style>\n${tokensCss}\n    </style>`,
+        )
         .replace('/src/panel.tsx', '/panel.js');
       this.emitFile({ type: 'asset', fileName: 'index.html', source: html });
     },

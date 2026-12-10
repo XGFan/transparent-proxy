@@ -1,44 +1,403 @@
-/* joy design tokens — 权威版在 console/assets/tokens.css。
- * 各组件仓库 vendor 复制本文件，勿加组件私有样式；改动后手动同步四处。
- * 注意：下面的 --pico-* 映射写在裸 :root,:host（特异性 0,1,0），会被 Pico v2 主题块
- * :host(:not([data-theme=dark]))（0,2,0）压住——必须配合 @layer（Pico 入低层）或把映射
- * 复制到 .pico 容器上才生效，详见 console docs/panel-contract.md「特异性陷阱」。
- *
- * 选择器里的 [data-theme="light"]（2026-08-06）：主题固定亮色后，宿主元素带上了
- * data-theme="light"，而壳页面（light DOM）那份 Pico 的亮色主题块有个裸 [data-theme=light]
- * 选择器，会在 document 层直接命中面板/卡片的宿主元素、把整套 --pico-* 默认值（azure）
- * 写上去——document 规则对宿主压过 shadow 内所有 :host 规则，joy 映射整条被劫持
- * （实测表现：开关选中色退回 azure）。让本映射骑上同一个选择器、站在更高的 joy 层，
- * 劫持自然消解。 */
+/* joy 设计变量 —— 由 joy-design df581ac 生成（dist/tokens.css + dist/comfortable.css + dist/pico.css 拼接），勿手改；更新时重新拼接复制。
+ * console 一族用宽松密度（界面 14px）。壳在 app.css 里以 layer(joy) 引入；各面板 ?inline 导入后经 panels/shared/styles.ts 装进 shadow 的 joy 层。
+ * Pico 必须在更低的 pico 层，否则主题块特异性压过这里的映射（docs/panel-contract.md「特异性陷阱」）。 */
+/* joy-design — 由 scripts/build.mjs 从 tokens/*.json 生成，勿手改 */
+/* 亮色是默认；暗色跟随系统，也可用 data-theme="dark" 或 .dark 强制；data-theme="light" 或 .light 强制亮色。 */
+:root,
+:host {
+  color-scheme: light;
+  --joy-font-sans: system-ui, -apple-system, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+  --joy-font-mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, monospace;
+  --joy-text-xs: 12px;
+  --joy-text-xs-leading: 1.4;
+  --joy-text-xs-weight: 400;
+  --joy-text-sm: 13px;
+  --joy-text-sm-leading: 1.5;
+  --joy-text-sm-weight: 400;
+  --joy-text-md: 14px;
+  --joy-text-md-leading: 1.6;
+  --joy-text-md-weight: 400;
+  --joy-title-sm: 13px;
+  --joy-title-sm-leading: 1.4;
+  --joy-title-sm-weight: 600;
+  --joy-title: 16px;
+  --joy-title-leading: 1.35;
+  --joy-title-weight: 600;
+  --joy-title-tracking: -0.005em;
+  --joy-title-lg: 20px;
+  --joy-title-lg-leading: 1.3;
+  --joy-title-lg-weight: 600;
+  --joy-title-lg-tracking: -0.01em;
+  --joy-code: 12.5px;
+  --joy-code-leading: 1.5;
+  --joy-code-weight: 400;
+  --joy-space-0_5: 2px;
+  --joy-space-1: 4px;
+  --joy-space-1_5: 6px;
+  --joy-space-2: 8px;
+  --joy-space-3: 12px;
+  --joy-space-4: 16px;
+  --joy-space-5: 20px;
+  --joy-space-6: 24px;
+  --joy-space-8: 32px;
+  --joy-space-10: 40px;
+  --joy-space-12: 48px;
+  --joy-radius-sm: 4px;
+  --joy-radius: 6px;
+  --joy-radius-lg: 8px;
+  --joy-radius-xl: 12px;
+  --joy-radius-full: 999px;
+  --joy-control-sm: 24px;
+  --joy-control: 30px;
+  --joy-control-lg: 36px;
+  --joy-row: 30px;
+  --joy-header: 48px;
+  --joy-input-font: 13px;
+  --joy-icon: 16px;
+  --joy-sidebar: 240px;
+  --joy-reading-max: 780px;
+  --joy-duration-fast: 120ms;
+  --joy-duration: 180ms;
+  --joy-ease: cubic-bezier(0.2, 0, 0, 1);
+  --joy-bg: #ffffff;
+  --joy-bg-subtle: #f7f7f8;
+  --joy-surface: #ffffff;
+  --joy-hover: #f0f0f3;
+  --joy-selected: #e9e9ee;
+  --joy-border: #e7e7ea;
+  --joy-border-strong: #dcdde1;
+  --joy-fg: #1b1c1f;
+  --joy-fg-secondary: #3c3d42;
+  --joy-muted: #676b72;
+  --joy-faint: #9a9da3;
+  --joy-accent: #5e6ad2;
+  --joy-accent-hover: #5059c0;
+  --joy-on-accent: #ffffff;
+  --joy-accent-text: #4a55c5;
+  --joy-accent-soft: rgba(94, 106, 210, 0.10);
+  --joy-focus: #5e6ad2;
+  --joy-ok: #2f9e6a;
+  --joy-ok-text: #1d7a4e;
+  --joy-ok-soft: rgba(47, 158, 106, 0.12);
+  --joy-warn: #e0a100;
+  --joy-warn-text: #8f6000;
+  --joy-warn-soft: rgba(224, 161, 0, 0.14);
+  --joy-err: #c53b3b;
+  --joy-err-text: #b42f2f;
+  --joy-err-soft: rgba(197, 59, 59, 0.10);
+  --joy-err-fill: #c53b3b;
+  --joy-on-err: #ffffff;
+  --joy-info: #4a8fe7;
+  --joy-idle: #c4c6cc;
+  --joy-code-bg: #f7f7f8;
+  --joy-code-inline-bg: #eef0f3;
+  --joy-overlay: rgba(15, 16, 17, 0.40);
+  --joy-shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.04);
+  --joy-shadow-card: 0 1px 2px rgba(15, 16, 17, 0.04), 0 2px 8px rgba(15, 16, 17, 0.05);
+  --joy-shadow-popover: 0 0 0 1px #e7e7ea, 0 8px 24px rgba(0, 0, 0, 0.08);
+  --joy-shadow-dialog: 0 0 0 1px #e7e7ea, 0 16px 48px rgba(0, 0, 0, 0.14);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]):not(.light),
+  :host(:not([data-theme="light"])) {
+    color-scheme: dark;
+    --joy-bg: #0f1011;
+    --joy-bg-subtle: #131416;
+    --joy-surface: #17181b;
+    --joy-hover: #1c1d21;
+    --joy-selected: #222327;
+    --joy-border: #232428;
+    --joy-border-strong: #2e2f34;
+    --joy-fg: #eeeff1;
+    --joy-fg-secondary: #c9cbd0;
+    --joy-muted: #8a8f98;
+    --joy-faint: #5e626a;
+    --joy-accent: #5e6ad2;
+    --joy-accent-hover: #535fc9;
+    --joy-on-accent: #ffffff;
+    --joy-accent-text: #9aa2f5;
+    --joy-accent-soft: rgba(124, 133, 230, 0.16);
+    --joy-focus: #7c85e6;
+    --joy-ok: #4cb782;
+    --joy-ok-text: #5fcf94;
+    --joy-ok-soft: rgba(76, 183, 130, 0.16);
+    --joy-warn: #f2c94c;
+    --joy-warn-text: #f2c94c;
+    --joy-warn-soft: rgba(242, 201, 76, 0.14);
+    --joy-err: #ef6b6b;
+    --joy-err-text: #f28b8b;
+    --joy-err-soft: rgba(239, 107, 107, 0.14);
+    --joy-err-fill: #c94848;
+    --joy-on-err: #ffffff;
+    --joy-info: #5b9bf0;
+    --joy-idle: #3f4147;
+    --joy-code-bg: #141518;
+    --joy-code-inline-bg: #22232a;
+    --joy-overlay: rgba(0, 0, 0, 0.60);
+    --joy-shadow-sm: none;
+    --joy-shadow-card: none;
+    --joy-shadow-popover: 0 0 0 1px #2e2f34, 0 8px 24px rgba(0, 0, 0, 0.50);
+    --joy-shadow-dialog: 0 0 0 1px #2e2f34, 0 16px 48px rgba(0, 0, 0, 0.60);
+  }
+}
+
+[data-theme="light"],
+.light,
+:host([data-theme="light"]) {
+  color-scheme: light;
+  --joy-bg: #ffffff;
+  --joy-bg-subtle: #f7f7f8;
+  --joy-surface: #ffffff;
+  --joy-hover: #f0f0f3;
+  --joy-selected: #e9e9ee;
+  --joy-border: #e7e7ea;
+  --joy-border-strong: #dcdde1;
+  --joy-fg: #1b1c1f;
+  --joy-fg-secondary: #3c3d42;
+  --joy-muted: #676b72;
+  --joy-faint: #9a9da3;
+  --joy-accent: #5e6ad2;
+  --joy-accent-hover: #5059c0;
+  --joy-on-accent: #ffffff;
+  --joy-accent-text: #4a55c5;
+  --joy-accent-soft: rgba(94, 106, 210, 0.10);
+  --joy-focus: #5e6ad2;
+  --joy-ok: #2f9e6a;
+  --joy-ok-text: #1d7a4e;
+  --joy-ok-soft: rgba(47, 158, 106, 0.12);
+  --joy-warn: #e0a100;
+  --joy-warn-text: #8f6000;
+  --joy-warn-soft: rgba(224, 161, 0, 0.14);
+  --joy-err: #c53b3b;
+  --joy-err-text: #b42f2f;
+  --joy-err-soft: rgba(197, 59, 59, 0.10);
+  --joy-err-fill: #c53b3b;
+  --joy-on-err: #ffffff;
+  --joy-info: #4a8fe7;
+  --joy-idle: #c4c6cc;
+  --joy-code-bg: #f7f7f8;
+  --joy-code-inline-bg: #eef0f3;
+  --joy-overlay: rgba(15, 16, 17, 0.40);
+  --joy-shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.04);
+  --joy-shadow-card: 0 1px 2px rgba(15, 16, 17, 0.04), 0 2px 8px rgba(15, 16, 17, 0.05);
+  --joy-shadow-popover: 0 0 0 1px #e7e7ea, 0 8px 24px rgba(0, 0, 0, 0.08);
+  --joy-shadow-dialog: 0 0 0 1px #e7e7ea, 0 16px 48px rgba(0, 0, 0, 0.14);
+}
+
+[data-theme="dark"],
+.dark,
+:host([data-theme="dark"]) {
+  color-scheme: dark;
+  --joy-bg: #0f1011;
+  --joy-bg-subtle: #131416;
+  --joy-surface: #17181b;
+  --joy-hover: #1c1d21;
+  --joy-selected: #222327;
+  --joy-border: #232428;
+  --joy-border-strong: #2e2f34;
+  --joy-fg: #eeeff1;
+  --joy-fg-secondary: #c9cbd0;
+  --joy-muted: #8a8f98;
+  --joy-faint: #5e626a;
+  --joy-accent: #5e6ad2;
+  --joy-accent-hover: #535fc9;
+  --joy-on-accent: #ffffff;
+  --joy-accent-text: #9aa2f5;
+  --joy-accent-soft: rgba(124, 133, 230, 0.16);
+  --joy-focus: #7c85e6;
+  --joy-ok: #4cb782;
+  --joy-ok-text: #5fcf94;
+  --joy-ok-soft: rgba(76, 183, 130, 0.16);
+  --joy-warn: #f2c94c;
+  --joy-warn-text: #f2c94c;
+  --joy-warn-soft: rgba(242, 201, 76, 0.14);
+  --joy-err: #ef6b6b;
+  --joy-err-text: #f28b8b;
+  --joy-err-soft: rgba(239, 107, 107, 0.14);
+  --joy-err-fill: #c94848;
+  --joy-on-err: #ffffff;
+  --joy-info: #5b9bf0;
+  --joy-idle: #3f4147;
+  --joy-code-bg: #141518;
+  --joy-code-inline-bg: #22232a;
+  --joy-overlay: rgba(0, 0, 0, 0.60);
+  --joy-shadow-sm: none;
+  --joy-shadow-card: none;
+  --joy-shadow-popover: 0 0 0 1px #2e2f34, 0 8px 24px rgba(0, 0, 0, 0.50);
+  --joy-shadow-dialog: 0 0 0 1px #2e2f34, 0 16px 48px rgba(0, 0, 0, 0.60);
+}
+
+/* 触屏兜底：控件放大到可点的尺寸，输入框字号不小于 16px。data-pointer="coarse" 可在非触屏设备上强制（预览、E2E）。 */
+@media (pointer: coarse) {
+  :root,
+  :host {
+    --joy-control-sm: 36px;
+    --joy-control: 44px;
+    --joy-control-lg: 48px;
+    --joy-row: 44px;
+    --joy-input-font: 16px;
+  }
+}
+
+[data-pointer="coarse"],
+:host([data-pointer="coarse"]) {
+  --joy-control-sm: 36px;
+  --joy-control: 44px;
+  --joy-control-lg: 48px;
+  --joy-row: 44px;
+  --joy-input-font: 16px;
+}
+
+/* joy-design — 由 scripts/build.mjs 从 tokens/*.json 生成，勿手改 */
+/* 宽松密度：首页总览这类一眼扫过的仪表盘用（console 一族）。只放大字号，控件高度不变。可选，接在 tokens.css 之后引入。 */
+:root,
+:host {
+  --joy-text-sm: 14px;
+  --joy-text-md: 15px;
+  --joy-title-sm: 14px;
+  --joy-input-font: 14px;
+}
+
+@media (pointer: coarse) {
+  :root,
+  :host {
+    --joy-input-font: 16px;
+  }
+}
+
+[data-pointer="coarse"],
+:host([data-pointer="coarse"]) {
+  --joy-input-font: 16px;
+}
+
+/* joy-design — 由 scripts/build.mjs 从 tokens/*.json 生成，勿手改 */
+/* Pico v2 的变量映射。必须放进比 Pico 高的级联层（console：@layer pico, joy; 本文件导入 joy 层），
+ * 否则 Pico 主题块的特异性会压过它，见 console/CLAUDE.md「样式的特异性陷阱」。
+ * 后半是尺寸校准：Pico 的根字号随视口放大到 20px（1440 宽时），控件因此 60px 高；这里把根字号定为 13px、
+ * 标题落到 joy 三档、输入框下拉按钮定高 --joy-control（触屏 44px），与其他技术栈同尺寸（2026-12-11 实测）。 */
 :root,
 :host,
-[data-theme="light"] {
-  --joy-font: system-ui, -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif;
-  --joy-radius: 6px;
-
-  --joy-accent: #5e81ac;
-  --joy-accent-hover: #81a1c1;
-
-  --joy-ok: #a3be8c;
-  --joy-warn: #ebcb8b;
-  --joy-err: #bf616a;
-
-  /* 映射到 Pico v2 变量 */
-  --pico-font-family: var(--joy-font);
+[data-theme],
+.light,
+.dark {
+  --pico-font-family: var(--joy-font-sans);
+  --pico-font-family-monospace: var(--joy-font-mono);
   --pico-border-radius: var(--joy-radius);
-  --pico-primary: var(--joy-accent);
-  --pico-primary-hover: var(--joy-accent-hover);
+  --pico-background-color: var(--joy-bg);
+  --pico-color: var(--joy-fg);
+  --pico-muted-color: var(--joy-muted);
+  --pico-muted-border-color: var(--joy-border);
+  --pico-border-color: var(--joy-border);
+  --pico-h1-color: var(--joy-fg);
+  --pico-h2-color: var(--joy-fg);
+  --pico-h3-color: var(--joy-fg);
+  --pico-h4-color: var(--joy-fg);
+  --pico-h5-color: var(--joy-fg);
+  --pico-h6-color: var(--joy-fg);
+  --pico-primary: var(--joy-accent-text);
   --pico-primary-background: var(--joy-accent);
+  --pico-primary-border: var(--joy-accent);
+  --pico-primary-underline: color-mix(in srgb, var(--joy-accent-text) 50%, transparent);
+  --pico-primary-hover: var(--joy-accent-text);
   --pico-primary-hover-background: var(--joy-accent-hover);
-
-  /* secondary：次要动作的「安静」形态（2026-08-06）。Pico 默认是深石板灰实心块
-   * （#525f7a），四个面板里凡是 class="secondary" 的按钮都是一坨深色，压过状态信息。
-   * 改成浅灰底深字的 chip，层级让位给 accent 主操作；outline 形态文字用中性灰蓝。 */
-  --pico-secondary: #64708a;
-  --pico-secondary-hover: #4c566a;
-  --pico-secondary-background: #e5e9f0;
-  --pico-secondary-hover-background: #d8dee9;
-  --pico-secondary-border: #d8dee9;
-  --pico-secondary-hover-border: #c9d2e0;
-  --pico-secondary-inverse: #3b4252;
+  --pico-primary-hover-border: var(--joy-accent-hover);
+  --pico-primary-hover-underline: var(--joy-accent-text);
+  --pico-primary-focus: var(--joy-accent-soft);
+  --pico-primary-inverse: var(--joy-on-accent);
+  --pico-secondary: var(--joy-fg-secondary);
+  --pico-secondary-background: var(--joy-surface);
+  --pico-secondary-border: var(--joy-border-strong);
+  --pico-secondary-underline: color-mix(in srgb, var(--joy-fg-secondary) 50%, transparent);
+  --pico-secondary-hover: var(--joy-fg);
+  --pico-secondary-hover-background: var(--joy-hover);
+  --pico-secondary-hover-border: var(--joy-border-strong);
+  --pico-secondary-hover-underline: var(--joy-fg);
+  --pico-secondary-focus: var(--joy-accent-soft);
+  --pico-secondary-inverse: var(--joy-fg);
+  --pico-contrast: var(--joy-fg);
+  --pico-contrast-background: var(--joy-fg);
+  --pico-contrast-border: var(--joy-fg);
+  --pico-contrast-inverse: var(--joy-bg);
+  --pico-contrast-hover: var(--joy-fg);
+  --pico-contrast-hover-background: var(--joy-fg-secondary);
+  --pico-contrast-hover-border: var(--joy-fg-secondary);
+  --pico-contrast-focus: var(--joy-accent-soft);
+  --pico-form-element-background-color: var(--joy-surface);
+  --pico-form-element-selected-background-color: var(--joy-selected);
+  --pico-form-element-border-color: var(--joy-border-strong);
+  --pico-form-element-color: var(--joy-fg);
+  --pico-form-element-placeholder-color: var(--joy-faint);
+  --pico-form-element-active-background-color: var(--joy-surface);
+  --pico-form-element-active-border-color: var(--joy-accent);
+  --pico-form-element-focus-color: var(--joy-accent-soft);
+  --pico-form-element-invalid-border-color: var(--joy-err);
+  --pico-form-element-invalid-active-border-color: var(--joy-err);
+  --pico-form-element-invalid-focus-color: var(--joy-err-soft);
+  --pico-form-element-valid-border-color: var(--joy-ok);
+  --pico-form-element-valid-active-border-color: var(--joy-ok);
+  --pico-form-element-valid-focus-color: var(--joy-ok-soft);
+  --pico-switch-background-color: var(--joy-border-strong);
+  --pico-switch-checked-background-color: var(--joy-accent);
+  --pico-switch-color: #ffffff;
+  --pico-range-border-color: var(--joy-border-strong);
+  --pico-range-active-border-color: var(--joy-accent);
+  --pico-range-thumb-color: var(--joy-accent);
+  --pico-range-thumb-border-color: var(--joy-accent);
+  --pico-range-thumb-active-color: var(--joy-accent-hover);
+  --pico-progress-background-color: var(--joy-hover);
+  --pico-progress-color: var(--joy-accent);
+  --pico-card-background-color: var(--joy-surface);
+  --pico-card-border-color: var(--joy-border);
+  --pico-dropdown-background-color: var(--joy-surface);
+  --pico-dropdown-border-color: var(--joy-border);
+  --pico-dropdown-color: var(--joy-fg);
+  --pico-dropdown-hover-background-color: var(--joy-hover);
+  --pico-dropdown-box-shadow: var(--joy-shadow-popover);
+  --pico-table-border-color: var(--joy-border);
+  --pico-table-row-stripped-background-color: var(--joy-bg-subtle);
+  --pico-modal-overlay-background-color: var(--joy-overlay);
+  --pico-text-selection-color: var(--joy-accent-soft);
+  --pico-tooltip-background-color: var(--joy-fg);
+  --pico-tooltip-color: var(--joy-bg);
+  --pico-mark-background-color: var(--joy-warn-soft);
+  --pico-mark-color: var(--joy-fg);
+  --pico-ins-color: var(--joy-ok-text);
+  --pico-del-color: var(--joy-err-text);
+  --pico-blockquote-border-color: var(--joy-border-strong);
+  --pico-code-background-color: var(--joy-code-inline-bg);
+  --pico-code-color: var(--joy-fg);
+  --pico-box-shadow: var(--joy-shadow-sm);
 }
+
+:root,
+:host {
+  --pico-font-size: var(--joy-text-sm);
+  --pico-line-height: var(--joy-text-sm-leading);
+  --pico-form-element-spacing-horizontal: var(--joy-space-2);
+}
+h1 { --pico-font-size: var(--joy-title-lg); }
+h2 { --pico-font-size: var(--joy-title); }
+h3, h4, h5, h6 { --pico-font-size: var(--joy-title-sm); }
+input:not([type=checkbox], [type=radio], [type=range], [type=file]),
+select:not([multiple], [size]) {
+  height: var(--joy-control);
+  padding-block: 0;
+  font-size: var(--joy-input-font);
+}
+textarea {
+  padding-block: var(--joy-space-1_5);
+  font-size: var(--joy-input-font);
+}
+button, [type=submit], [type=button], [type=reset], [role=button] {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--joy-space-1_5);
+  height: var(--joy-control);
+  padding: 0 var(--joy-space-3);
+  font-size: var(--joy-text-sm);
+  font-weight: 500;
+  line-height: 1;
+}
+th, td { padding: var(--joy-space-1_5) var(--joy-space-3); }
