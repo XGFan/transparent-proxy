@@ -97,7 +97,7 @@ export function TpPanel() {
   }
 
   return (
-    // .panel 是面板的内容列（§5：72rem 居中 + 两侧 1rem），壳内与 standalone 同一份。
+    // .panel 是面板的内容列（joy 宽页：--joy-page-max 居中 + 两侧 --joy-page-gutter），壳内与 standalone 同一份。
     <div className="panel">
       {/* 首个区块没有卡壳（§6）：开关本体连同它的文字就是区块头的左半边，
           右半边放两个安静动作；提示条作为这一块的内容排在分隔线下方。 */}

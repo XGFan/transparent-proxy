@@ -1,4 +1,4 @@
-/* joy 设计变量 —— 由 joy-design df581ac 生成（dist/tokens.css + dist/comfortable.css + dist/pico.css 拼接），勿手改；更新时重新拼接复制。
+/* joy 设计变量 —— 由 joy-design 5b2bfea 生成（dist/tokens.css + dist/comfortable.css + dist/pico.css 拼接），勿手改；更新时重新拼接复制。
  * console 一族用宽松密度（界面 14px）。壳在 app.css 里以 layer(joy) 引入；各面板 ?inline 导入后经 panels/shared/styles.ts 装进 shadow 的 joy 层。
  * Pico 必须在更低的 pico 层，否则主题块特异性压过这里的映射（docs/panel-contract.md「特异性陷阱」）。 */
 /* joy-design — 由 scripts/build.mjs 从 tokens/*.json 生成，勿手改 */
@@ -55,7 +55,11 @@
   --joy-input-font: 13px;
   --joy-icon: 16px;
   --joy-sidebar: 240px;
+  --joy-page-max: 1280px;
+  --joy-page-narrow-max: 960px;
+  --joy-page-gutter: 24px;
   --joy-reading-max: 780px;
+  --joy-stream-max: 1080px;
   --joy-duration-fast: 120ms;
   --joy-duration: 180ms;
   --joy-ease: cubic-bezier(0.2, 0, 0, 1);
@@ -228,7 +232,7 @@
   --joy-shadow-dialog: 0 0 0 1px #2e2f34, 0 16px 48px rgba(0, 0, 0, 0.60);
 }
 
-/* 触屏兜底：控件放大到可点的尺寸，输入框字号不小于 16px。data-pointer="coarse" 可在非触屏设备上强制（预览、E2E）。 */
+/* 触屏兜底：控件放大到可点的尺寸，输入框字号不小于 16px，页面留白收到 16px。data-pointer="coarse" 可在非触屏设备上强制（预览、E2E）。 */
 @media (pointer: coarse) {
   :root,
   :host {
@@ -237,6 +241,7 @@
     --joy-control-lg: 48px;
     --joy-row: 44px;
     --joy-input-font: 16px;
+    --joy-page-gutter: 16px;
   }
 }
 
@@ -247,6 +252,7 @@
   --joy-control-lg: 48px;
   --joy-row: 44px;
   --joy-input-font: 16px;
+  --joy-page-gutter: 16px;
 }
 
 /* joy-design — 由 scripts/build.mjs 从 tokens/*.json 生成，勿手改 */
