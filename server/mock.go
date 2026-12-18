@@ -14,6 +14,11 @@ type MemoryNft struct {
 	mu           sync.Mutex
 	sets         map[string]*memorySet
 	proxyEnabled bool
+
+	// Batches records every file loaded with "nft -f", for test assertions.
+	Batches []string
+	// FailLoad, when set, can reject a batch the way nft would.
+	FailLoad func(content string) error
 }
 
 type memorySet struct {
@@ -78,13 +83,83 @@ func (m *MemoryNft) Run(args ...string) ([]byte, error) {
 		return nil, nil
 	}
 
-	// nft -f <file> (loading rules = enabling proxy)
+	// nft -f <file>
 	if len(args) >= 2 && args[0] == "-f" {
-		m.proxyEnabled = true
+		data, err := os.ReadFile(args[1])
+		if err != nil {
+			return nil, err
+		}
+		if m.FailLoad != nil {
+			if err := m.FailLoad(string(data)); err != nil {
+				return nil, err
+			}
+		}
+		m.applyBatch(string(data))
 		return nil, nil
 	}
 
 	return nil, fmt.Errorf("mock: unrecognized nft command: %s", cmd)
+}
+
+// applyBatch mimics the parts of an nft file the code relies on: flushing the hook
+// chains, loading hook jumps, flushing a set and (re)defining sets with elements.
+func (m *MemoryNft) applyBatch(content string) {
+	m.Batches = append(m.Batches, content)
+
+	if strings.Contains(content, "flush chain inet fw4 mangle_prerouting") {
+		m.proxyEnabled = false
+	}
+	if strings.Contains(content, "chain mangle_prerouting {") && strings.Contains(content, "jump transparent_proxy") {
+		m.proxyEnabled = true
+	}
+
+	lines := strings.Split(content, "\n")
+	for i := 0; i < len(lines); i++ {
+		line := strings.TrimSpace(lines[i])
+		if name, ok := strings.CutPrefix(line, "flush set inet fw4 "); ok {
+			if s, exists := m.sets[name]; exists {
+				s.elements = make(map[string]struct{})
+			}
+			continue
+		}
+		rest, ok := strings.CutPrefix(line, "set ")
+		if !ok || !strings.HasSuffix(rest, "{") {
+			continue
+		}
+		name := strings.TrimSpace(strings.TrimSuffix(rest, "{"))
+		s, exists := m.sets[name]
+		if !exists {
+			s = &memorySet{setType: "ipv4_addr", elements: make(map[string]struct{})}
+			m.sets[name] = s
+		}
+		inElements := false
+		for i++; i < len(lines); i++ {
+			body := strings.TrimSpace(lines[i])
+			if t, ok := strings.CutPrefix(body, "type "); ok {
+				s.setType = strings.TrimSuffix(t, ";")
+				continue
+			}
+			if e, ok := strings.CutPrefix(body, "elements = {"); ok {
+				inElements = true
+				body = e
+			}
+			if inElements {
+				if strings.Contains(body, "}") {
+					body = body[:strings.Index(body, "}")]
+					inElements = false
+				}
+				for _, e := range strings.Split(body, ",") {
+					if e = strings.TrimSpace(e); e != "" {
+						s.elements[e] = struct{}{}
+					}
+				}
+				continue
+			}
+			if body == "}" {
+				break
+			}
+		}
+	}
 }
 
 func (m *MemoryNft) jsonListSets() []byte {
@@ -143,8 +218,10 @@ func (m *MemoryNft) textListSet(name string) ([]byte, error) {
 	sb.WriteString(fmt.Sprintf("table inet fw4 {\n"))
 	sb.WriteString(fmt.Sprintf("\tset %s {\n", name))
 	sb.WriteString(fmt.Sprintf("\t\ttype %s\n", s.setType))
-	sb.WriteString("\t\tflags interval\n")
-	sb.WriteString("\t\tauto-merge\n")
+	if s.setType != setTypeMAC {
+		sb.WriteString("\t\tflags interval\n")
+		sb.WriteString("\t\tauto-merge\n")
+	}
 	if len(s.elements) > 0 {
 		sb.WriteString("\t\telements = { ")
 		first := true

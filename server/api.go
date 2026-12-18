@@ -342,10 +342,9 @@ func handleRefreshRoute(c *gin.Context, app *App) {
 		fetcher = &fileFetcher{path: fixturePath}
 	}
 
-	mgr := &ChnRouteManager{
-		fetcher:   fetcher,
-		files:     app.nft.files,
-		statePath: app.Config().Nft.StatePath,
+	mgr := app.chnRoute
+	if fetcher != mgr.fetcher {
+		mgr = NewChnRouteManager(fetcher, app.nft.files, app.Config().Nft.StatePath, app.Config().ChnRoute, app.nft.LoadSet)
 	}
 	if err := mgr.Refresh(); err != nil {
 		apiServerError(c, "refresh route failed", err)
@@ -443,28 +442,51 @@ func validateRuleRequest(rawIP, rawSet string, config *AppConfig) (string, strin
 		return "", "", fmt.Errorf("set %q is not managed", set)
 	}
 
-	normalized, err := normalizeElement(ip)
+	normalized, err := normalizeElement(ip, setTypeOf(set))
 	if err != nil {
 		return "", "", err
 	}
 	return normalized, set, nil
 }
 
-func normalizeElement(raw string) (string, error) {
+// normalizeElement validates an element against the set's type and returns it in
+// the form nft prints, so adding the same element twice stays idempotent.
+func normalizeElement(raw, setType string) (string, error) {
 	v := strings.TrimSpace(raw)
 	if v == "" {
 		return "", fmt.Errorf("ip is required")
 	}
 
+	if setType == setTypeMAC {
+		mac, err := net.ParseMAC(v)
+		if err != nil || len(mac) != 6 {
+			return "", fmt.Errorf("invalid mac address: %q", raw)
+		}
+		return mac.String(), nil
+	}
+
+	wantV4 := setType != setTypeIPv6
+	parseAddr := func(s, what string) (netip.Addr, error) {
+		addr, err := netip.ParseAddr(strings.TrimSpace(s))
+		if err != nil || addr.Zone() != "" {
+			return netip.Addr{}, fmt.Errorf("invalid %s: %q", what, raw)
+		}
+		if addr.Is4() != wantV4 {
+			return netip.Addr{}, fmt.Errorf("%s must be %s: %q", what, familyName(wantV4), raw)
+		}
+		return addr, nil
+	}
+
+	// IPv6 地址里没有 "-"，所以区间仍可按 "-" 切分。
 	if strings.Contains(v, "-") {
 		parts := strings.SplitN(v, "-", 2)
-		start, err := netip.ParseAddr(strings.TrimSpace(parts[0]))
+		start, err := parseAddr(parts[0], "range start")
 		if err != nil {
-			return "", fmt.Errorf("invalid range start: %q", raw)
+			return "", err
 		}
-		end, err := netip.ParseAddr(strings.TrimSpace(parts[1]))
+		end, err := parseAddr(parts[1], "range end")
 		if err != nil {
-			return "", fmt.Errorf("invalid range end: %q", raw)
+			return "", err
 		}
 		if start.Compare(end) > 0 {
 			return "", fmt.Errorf("range start must be <= end: %q", raw)
@@ -474,17 +496,27 @@ func normalizeElement(raw string) (string, error) {
 
 	if strings.Contains(v, "/") {
 		prefix, err := netip.ParsePrefix(v)
-		if err != nil {
+		if err != nil || prefix.Addr().Zone() != "" {
 			return "", fmt.Errorf("invalid cidr: %q", raw)
+		}
+		if prefix.Addr().Is4() != wantV4 {
+			return "", fmt.Errorf("cidr must be %s: %q", familyName(wantV4), raw)
 		}
 		return prefix.String(), nil
 	}
 
-	addr, err := netip.ParseAddr(v)
+	addr, err := parseAddr(v, "ip")
 	if err != nil {
-		return "", fmt.Errorf("invalid ip: %q", raw)
+		return "", err
 	}
 	return addr.String(), nil
+}
+
+func familyName(v4 bool) string {
+	if v4 {
+		return "IPv4"
+	}
+	return "IPv6"
 }
 
 // fileFetcher reads from a local file instead of HTTP (for testing).

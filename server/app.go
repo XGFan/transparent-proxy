@@ -38,24 +38,34 @@ func NewApp(config *AppConfig, nft *NftManager, checker *Checker, chnRoute *ChnR
 }
 
 // Bootstrap ensures nft sets exist, syncs them to files, and renders proxy rules.
+//
+// Order matters: every set proxy.nft references gets its state file and its kernel
+// set first, and only then is proxy.nft written. fw4 reloads from the state
+// directory at any time and fails as a whole on a reference to an undefined set.
 func (app *App) Bootstrap() error {
 	if err := app.nft.EnsureSetsExist(app.config.Nft.Sets); err != nil {
 		return fmt.Errorf("ensure nft sets: %w", err)
 	}
-	// Ensure infrastructure sets referenced by proxy.nft exist (may be empty until
-	// fw4 loads reserved_ip.nft or ChnRouteManager populates chnroute.nft).
-	if err := app.nft.EnsureSetsExist([]string{"reserved_ip", "chnroute"}); err != nil {
-		return fmt.Errorf("ensure infrastructure sets: %w", err)
-	}
 	if err := app.nft.SyncAllSets(app.config.Nft.Sets); err != nil {
 		return fmt.Errorf("sync nft sets: %w", err)
+	}
+	if err := app.nft.LoadSet("reserved_ip6", reservedIP6Set); err != nil {
+		return fmt.Errorf("load reserved_ip6: %w", err)
 	}
 	if err := app.chnRoute.EnsureExists(); err != nil {
 		log.Printf("chnroute init: %v", err)
 	}
+	// reserved_ip comes from a packaged file and the chnroute sets from the files
+	// EnsureExists just made sure of; create whatever the kernel does not have yet.
+	if err := app.nft.EnsureSetsExist([]string{"reserved_ip", "chnroute", "chnroute6"}); err != nil {
+		return fmt.Errorf("ensure infrastructure sets: %w", err)
+	}
 	if err := app.nft.RenderAndLoadProxyRules(); err != nil {
 		log.Printf("WARNING: proxy rules not loaded (tproxy module may be unavailable): %v", err)
-		log.Printf("proxy rules written to disk and will take effect on next fw4 restart")
+		log.Printf("proxy rules take effect on next fw4 restart")
+	}
+	if err := app.nft.RefreshHooks(); err != nil {
+		log.Printf("WARNING: proxy hooks not refreshed: %v", err)
 	}
 	return nil
 }

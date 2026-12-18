@@ -22,7 +22,7 @@ func testApp(t *testing.T) *App {
 	nft := NewNftManager(exec, files, config.Proxy, config.Nft.StatePath)
 	checker := NewChecker(config.Checker, nft)
 	fetcher := &MemoryFetcher{Data: map[string][]byte{}}
-	chnRoute := NewChnRouteManager(fetcher, files, config.Nft.StatePath, config.ChnRoute)
+	chnRoute := NewChnRouteManager(fetcher, files, config.Nft.StatePath, config.ChnRoute, nft.LoadSet)
 	app := NewApp(config, nft, checker, chnRoute)
 	app.configPath = filepath.Join(t.TempDir(), "config.yaml")
 	// Save initial config so checker update can read it

@@ -10,10 +10,31 @@ chain transparent_proxy {
     meta l4proto {tcp, udp} mark set 1 tproxy ip to 127.0.0.1:{{ .DefaultPort }} accept
 }
 
+# transparent_proxy6 handles IPv6 forwarded from LAN devices in allow_v6_mac
+# (the jump in mangle_prerouting does the allow-list match).
+# - Replies of connections opened from outside must leave untouched, otherwise an
+#   inbound service on a LAN device loses its return path.
+# - tproxy comes before "mark set": if nothing listens on the port the rule does not
+#   match and the packet goes on unmarked, instead of being routed to lo and dropped.
+chain transparent_proxy6 {
+    ct direction reply return
+    mark {{ printf "0x%x" .SelfMark }} return
+    fib daddr type local return
+    fib daddr oifname "{{ .LanInterface }}" return
+    ip6 daddr @reserved_ip6 return
+    meta l4proto {tcp, udp} ether saddr @proxy_src6 tproxy ip6 to [::1]:{{ .ForcedPort }} mark set 1 accept
+    ether saddr @direct_src6 return
+    meta l4proto {tcp, udp} ip6 daddr @proxy_dst6 tproxy ip6 to [::1]:{{ .ForcedPort }} mark set 1 accept
+    ip6 daddr @direct_dst6 return
+    ip6 daddr @chnroute6 return
+    meta l4proto {tcp, udp} tproxy ip6 to [::1]:{{ .DefaultPort }} mark set 1 accept
+}
+
 # transparent_proxy_mask handles router-originated output traffic.
 # It only decides "should this packet be proxied?" and marks it with fwmark=1.
 # The marked packet re-enters prerouting via policy routing, where transparent_proxy
 # chain makes the full decision (including proxy_dst → forced port vs default port).
+# IPv6 from the router itself is never proxied.
 chain transparent_proxy_mask {
     meta nfproto ipv6 return
     mark {{ printf "0x%x" .SelfMark }} return

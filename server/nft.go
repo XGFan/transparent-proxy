@@ -62,7 +62,9 @@ func NewNftManager(executor NftExecutor, files FileStore, proxyConfig ProxyConfi
 
 // --- Set Operations ---
 
-// EnsureSetsExist creates any missing nft sets in inet fw4.
+// EnsureSetsExist makes sure every named set exists in inet fw4.
+// A set that is missing from the kernel but has a state file is restored from that
+// file: creating it empty would let the next sync overwrite the saved elements.
 func (m *NftManager) EnsureSetsExist(setNames []string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -72,15 +74,95 @@ func (m *NftManager) EnsureSetsExist(setNames []string) error {
 			log.Printf("nft set %s already exists", name)
 			continue
 		}
-		log.Printf("creating nft set %s", name)
-		setType := "ipv4_addr"
-		if name == "allow_v6_mac" {
-			setType = "ether_addr"
+		restored, err := m.restoreSetFromFile(name)
+		if err != nil {
+			return err
 		}
-		if _, err := m.exec.Run("add", "set", "inet", "fw4", name,
-			"{", "type", setType, ";", "flags", "interval", ";", "auto-merge", ";", "}"); err != nil {
+		if restored {
+			log.Printf("nft set %s restored from state file", name)
+			continue
+		}
+		log.Printf("creating nft set %s", name)
+		if _, err := m.exec.Run(append([]string{"add", "set", "inet", "fw4", name}, setSpecArgs(name)...)...); err != nil {
 			return fmt.Errorf("create set %s: %w", name, err)
 		}
+	}
+	return nil
+}
+
+// setSpecArgs is the "{ type ...; }" part of "nft add set". Address sets are interval
+// sets so they accept prefixes and ranges; MAC sets hold single addresses.
+func setSpecArgs(name string) []string {
+	setType := setTypeOf(name)
+	if setType == setTypeMAC {
+		return []string{"{", "type", setType, ";", "}"}
+	}
+	return []string{"{", "type", setType, ";", "flags", "interval", ";", "auto-merge", ";", "}"}
+}
+
+// setDeclaration is the same spec as an nft file snippet (no elements).
+func setDeclaration(name string) string {
+	setType := setTypeOf(name)
+	if setType == setTypeMAC {
+		return fmt.Sprintf("set %s {\n    type %s\n}\n", name, setType)
+	}
+	return fmt.Sprintf("set %s {\n    type %s\n    flags interval\n    auto-merge\n}\n", name, setType)
+}
+
+func (m *NftManager) restoreSetFromFile(name string) (bool, error) {
+	path := filepath.Join(m.statePath, name+".nft")
+	content, err := m.files.ReadFile(path)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return false, nil
+		}
+		return false, fmt.Errorf("read %s: %w", path, err)
+	}
+	if strings.TrimSpace(string(content)) == "" {
+		return false, nil
+	}
+	if err := m.loadBatch(fmt.Sprintf("table inet fw4 {\n%s}\n", content)); err != nil {
+		return false, fmt.Errorf("restore set %s from %s: %w", name, path, err)
+	}
+	return true, nil
+}
+
+// LoadSet replaces the content of a set with the given definition ("set name { ... }")
+// in one transaction and writes the definition to its state file.
+func (m *NftManager) LoadSet(name, definition string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+
+	batch := fmt.Sprintf("table inet fw4 {\n%s}\nflush set inet fw4 %s\ntable inet fw4 {\n%s}\n",
+		setDeclaration(name), name, definition)
+	if err := m.loadBatch(batch); err != nil {
+		return fmt.Errorf("load set %s: %w", name, err)
+	}
+	path := filepath.Join(m.statePath, name+".nft")
+	if err := m.files.WriteFile(path, []byte(definition), 0644); err != nil {
+		return fmt.Errorf("write %s: %w", path, err)
+	}
+	return nil
+}
+
+// loadBatch runs "nft -f" on the given text; nft applies a file as one transaction.
+func (m *NftManager) loadBatch(content string) error {
+	tmpFile, err := os.CreateTemp("", "tp-*.nft")
+	if err != nil {
+		return fmt.Errorf("create temp nft file: %w", err)
+	}
+	tmpPath := tmpFile.Name()
+	defer os.Remove(tmpPath)
+
+	if _, err := tmpFile.WriteString(content); err != nil {
+		tmpFile.Close()
+		return fmt.Errorf("write temp nft file: %w", err)
+	}
+	if err := tmpFile.Close(); err != nil {
+		return fmt.Errorf("close temp nft file: %w", err)
+	}
+	if _, err := m.exec.Run("-f", tmpPath); err != nil {
+		return err
 	}
 	return nil
 }
@@ -197,35 +279,35 @@ func (m *NftManager) proxyEnabled() (bool, error) {
 func (m *NftManager) EnableProxy() error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	return m.enableProxy()
+}
 
-	if err := m.flushProxyChains(); err != nil {
+// RefreshHooks re-renders the hook chains when the proxy is enabled. The hooks are
+// only ever written by EnableProxy, so after an upgrade that changes the template
+// they would stay as the previous version left them.
+func (m *NftManager) RefreshHooks() error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+
+	enabled, err := m.proxyEnabled()
+	if err != nil {
 		return err
 	}
+	if !enabled {
+		return nil
+	}
+	return m.enableProxy()
+}
 
-	// Render transparent.nft template and wrap in table declaration
+func (m *NftManager) enableProxy() error {
 	partial, err := m.renderTransparent()
 	if err != nil {
 		return err
 	}
-	full := fmt.Sprintf("table inet fw4 {\n%s}\n", partial)
-
-	// Write to temp file and load via nft -f
-	tmpFile, err := os.CreateTemp("", "transparent-*.nft")
-	if err != nil {
-		return fmt.Errorf("create temp nft file: %w", err)
-	}
-	tmpPath := tmpFile.Name()
-	defer os.Remove(tmpPath)
-
-	if _, err := tmpFile.WriteString(full); err != nil {
-		tmpFile.Close()
-		return fmt.Errorf("write temp nft file: %w", err)
-	}
-	tmpFile.Close()
-
-	if _, err := m.exec.Run("-f", tmpPath); err != nil {
-		_ = m.flushProxyChains()
-		return fmt.Errorf("load transparent rules (proxy left disabled): %w", err)
+	// Flush and reload in one transaction: on failure the hooks stay as they were.
+	batch := fmt.Sprintf("flush chain inet fw4 mangle_prerouting\nflush chain inet fw4 mangle_output\ntable inet fw4 {\n%s}\n", partial)
+	if err := m.loadBatch(batch); err != nil {
+		return fmt.Errorf("load transparent rules: %w", err)
 	}
 
 	// Persist partial rules for fw4 table-post (survives fw4 restart)
@@ -261,7 +343,13 @@ func (m *NftManager) flushProxyChains() error {
 
 // --- Template Rendering ---
 
+// proxyChains are the chains defined by proxy.nft.
+var proxyChains = []string{"transparent_proxy", "transparent_proxy6", "transparent_proxy_mask"}
+
 // RenderAndLoadProxyRules renders proxy.nft from template and loads via nft.
+// Every set the template references must already exist, both in the kernel and as
+// a state file: fw4 reads the whole state directory on reload and fails as a whole
+// when proxy.nft names a set no file defines.
 func (m *NftManager) RenderAndLoadProxyRules() error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -271,45 +359,48 @@ func (m *NftManager) RenderAndLoadProxyRules() error {
 		return err
 	}
 
+	// Declare, flush and redefine the chains in one transaction, so a restart neither
+	// duplicates rules nor leaves a chain empty when the new rules do not load.
+	var batch strings.Builder
+	batch.WriteString("table inet fw4 {\n")
+	for _, chain := range proxyChains {
+		fmt.Fprintf(&batch, "chain %s {\n}\n", chain)
+	}
+	batch.WriteString("}\n")
+	for _, chain := range proxyChains {
+		fmt.Fprintf(&batch, "flush chain inet fw4 %s\n", chain)
+	}
+	fmt.Fprintf(&batch, "table inet fw4 {\n%s}\n", content)
+
 	targetPath := filepath.Join(m.statePath, "proxy.nft")
+	loadErr := m.loadBatch(batch.String())
+	if loadErr != nil {
+		// Keep the previous proxy.nft: it matches what is still loaded. Only a first
+		// install has nothing to keep, and there the file lets fw4 pick the rules up.
+		if _, err := m.files.ReadFile(targetPath); err == nil {
+			return fmt.Errorf("load proxy rules: %w", loadErr)
+		}
+	}
 	if err := m.files.WriteFile(targetPath, content, 0644); err != nil {
 		return fmt.Errorf("write proxy.nft: %w", err)
 	}
-
-	// Flush existing proxy chains to prevent rule duplication (ignore errors if chains don't exist yet)
-	m.exec.Run("flush", "chain", "inet", "fw4", "transparent_proxy")
-	m.exec.Run("flush", "chain", "inet", "fw4", "transparent_proxy_mask")
-
-	// Wrap in table and load
-	full := fmt.Sprintf("table inet fw4 {\n%s}\n", content)
-	tmpFile, err := os.CreateTemp("", "proxy-*.nft")
-	if err != nil {
-		return fmt.Errorf("create temp proxy nft: %w", err)
-	}
-	tmpPath := tmpFile.Name()
-	defer os.Remove(tmpPath)
-
-	if _, err := tmpFile.WriteString(full); err != nil {
-		tmpFile.Close()
-		return err
-	}
-	tmpFile.Close()
-
-	if _, err := m.exec.Run("-f", tmpPath); err != nil {
-		return fmt.Errorf("load proxy rules: %w", err)
+	if loadErr != nil {
+		return fmt.Errorf("load proxy rules: %w", loadErr)
 	}
 	return nil
 }
 
 func (m *NftManager) renderProxy() ([]byte, error) {
 	data := struct {
-		SelfMark    int
-		ForcedPort  int
-		DefaultPort int
+		SelfMark     int
+		ForcedPort   int
+		DefaultPort  int
+		LanInterface string
 	}{
-		SelfMark:    m.config.SelfMark,
-		ForcedPort:  m.config.ForcedPort,
-		DefaultPort: m.config.DefaultPort,
+		SelfMark:     m.config.SelfMark,
+		ForcedPort:   m.config.ForcedPort,
+		DefaultPort:  m.config.DefaultPort,
+		LanInterface: m.config.LanInterface,
 	}
 
 	var buf bytes.Buffer

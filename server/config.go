@@ -145,7 +145,7 @@ func BuildDefaultConfig() *AppConfig {
 		},
 		Nft: NftConfig{
 			StatePath: DefaultNftStatePath,
-			Sets:      []string{"direct_src", "direct_dst", "proxy_src", "proxy_dst", "allow_v6_mac"},
+			Sets:      append([]string(nil), requiredSets...),
 		},
 		ChnRoute: ChnRouteConfig{
 			AutoRefresh:     true,
@@ -192,6 +192,8 @@ func (c *AppConfig) applyDefaults() {
 	if c.Nft.StatePath == "" {
 		c.Nft.StatePath = DefaultNftStatePath
 	}
+	// 旧配置只列了引入 IPv6 分流之前的集合；缺的必备集合在这里补上。
+	c.Nft.Sets = mergeRequiredSets(c.Nft.Sets)
 	if c.ChnRoute.RefreshInterval == "" {
 		c.ChnRoute.RefreshInterval = "168h"
 	}

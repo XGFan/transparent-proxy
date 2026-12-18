@@ -1,5 +1,6 @@
 chain mangle_prerouting {
     iifname "{{ .LanInterface }}" jump transparent_proxy
+    iifname "{{ .LanInterface }}" meta nfproto ipv6 ether saddr @allow_v6_mac jump transparent_proxy6
     mark 0x1 jump transparent_proxy
 }
 

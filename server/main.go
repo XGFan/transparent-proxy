@@ -55,7 +55,7 @@ func bootstrap(configPath string) (*App, error) {
 
 	nft := NewNftManager(executor, files, config.Proxy, config.Nft.StatePath)
 	checker := NewChecker(config.Checker, nft)
-	chnRoute := NewChnRouteManager(fetcher, files, config.Nft.StatePath, config.ChnRoute)
+	chnRoute := NewChnRouteManager(fetcher, files, config.Nft.StatePath, config.ChnRoute, nft.LoadSet)
 
 	app := NewApp(config, nft, checker, chnRoute)
 	app.configPath = configPath
