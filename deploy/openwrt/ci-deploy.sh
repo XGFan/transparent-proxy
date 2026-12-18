@@ -23,7 +23,7 @@ fail() {
         echo "装回上一个验证通过的版本…" >&2
         opkg install --force-downgrade "$LASTGOOD" >/dev/null 2>&1 || true
         # 新版写下的挂钩可能引用旧版没有的链（如 transparent_proxy6）；旧版启动时不会重写挂钩，
-        # 留着它下次 fw4 reload 会整体失败。去掉后由旧版按自己的模板重新开启代理。
+        # 留着它下次开机 fw4 会整体加载失败。
         sed -i '/transparent_proxy6/d' /usr/share/nftables.d/table-post/transparent.nft 2>/dev/null || true
         /etc/init.d/transparent-proxy restart || true
         fw4 reload >/dev/null 2>&1 || true
@@ -84,9 +84,12 @@ wget -q -O /dev/null -T 5 --header="X-Api-Key: $api_key" http://127.0.0.1:1444/a
     || fail "API 不应答或拒绝了 api_key(配置可能没加载成功)"
 
 # 规则层面的校验：服务和 API 都在，不等于 nft 规则是完整的。
-# fw4 check 按 fw4 实际会加载的内容（含 /etc/nftables.d 和 table-post）做一次语法与引用检查，
-# 被引用的集合缺文件、挂钩指向不存在的链，都会在这里失败，而不是等到下次 reload 才暴露。
-fw4 check >/dev/null 2>&1 || fail "fw4 check 未通过（nft 规则或其引用的集合不完整）"
+# 按「冷启动」检查：把 fw4 要加载的完整规则换个表名交给 nft -c。fw4 check / reload 是对着内核里
+# 现有的 fw4 表做的，已经存在的集合和链会让引用解析通过，被引用的集合缺文件、挂钩指向没有定义的链
+# 这类问题要到下次开机才暴露，那时防火墙整体加载失败。换表名后只能靠文件里的定义解析。
+fw4 print 2>/dev/null | sed 's/inet fw4/inet fw4_coldcheck/g' | nft -c -f - >/dev/null 2>&1 \
+    || fail "nft 规则冷启动检查未通过（规则引用了没有文件定义的集合或链）"
+fw4 check >/dev/null 2>&1 || fail "fw4 check 未通过"
 for chain in transparent_proxy transparent_proxy6 transparent_proxy_mask; do
     nft list chain inet fw4 "$chain" >/dev/null 2>&1 || fail "nft 链 $chain 不存在"
 done

@@ -120,6 +120,7 @@ prepare_host_stage() {
   local files_root="${OPENWRT_VM_REPO_ROOT}/files"
   cp "${files_root}/etc/init.d/transparent-proxy" "${HOST_STAGE_DIR}/initd"
   cp "${files_root}/etc/hotplug.d/iface/80-ifup-wan" "${HOST_STAGE_DIR}/hotplug"
+  cp "${files_root}/usr/share/transparent-proxy/policy-route.sh" "${HOST_STAGE_DIR}/policy-route.sh"
   cp "${files_root}/etc/nftables.d/reserved_ip.nft" "${HOST_STAGE_DIR}/reserved_ip.nft"
   cp "${files_root}/etc/nftables.d/v6block.nft" "${HOST_STAGE_DIR}/v6block.nft"
 }
@@ -131,6 +132,7 @@ upload_stage() {
   run_scp "${HOST_STAGE_DIR}/server" "${REMOTE_USER}@${REMOTE_HOST}:${REMOTE_STAGE}/server"
   run_scp "${HOST_STAGE_DIR}/initd" "${REMOTE_USER}@${REMOTE_HOST}:${REMOTE_STAGE}/initd"
   run_scp "${HOST_STAGE_DIR}/hotplug" "${REMOTE_USER}@${REMOTE_HOST}:${REMOTE_STAGE}/hotplug"
+  run_scp "${HOST_STAGE_DIR}/policy-route.sh" "${REMOTE_USER}@${REMOTE_HOST}:${REMOTE_STAGE}/policy-route.sh"
   run_scp "${HOST_STAGE_DIR}/reserved_ip.nft" "${REMOTE_USER}@${REMOTE_HOST}:${REMOTE_STAGE}/reserved_ip.nft"
   run_scp "${HOST_STAGE_DIR}/v6block.nft" "${REMOTE_USER}@${REMOTE_HOST}:${REMOTE_STAGE}/v6block.nft"
 }
@@ -217,6 +219,8 @@ mkdir -p "${guest_root}"
 install_file "${stage}/initd" "${guest_initd}" 755
 mkdir -p /etc/hotplug.d/iface
 install_file "${stage}/hotplug" /etc/hotplug.d/iface/80-ifup-wan 755
+mkdir -p /usr/share/transparent-proxy
+install_file "${stage}/policy-route.sh" /usr/share/transparent-proxy/policy-route.sh 755
 mkdir -p /etc/nftables.d
 mkdir -p /usr/share/nftables.d/table-post
 install_file "${stage}/reserved_ip.nft" /etc/nftables.d/reserved_ip.nft 644

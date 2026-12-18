@@ -48,7 +48,8 @@ func NewChnRouteManager(fetcher RemoteFetcher, files FileStore, statePath string
 
 // EnsureExists makes sure both state files exist and fetches the data when either
 // family has none yet. A missing file is first written as an empty set: proxy.nft
-// references both sets, and fw4 fails to load when a referenced set has no file.
+// references both sets, and on a cold start fw4 fails to load when a referenced
+// set has no file.
 func (m *ChnRouteManager) EnsureExists() error {
 	needFetch := false
 	for _, name := range chnRouteSets {

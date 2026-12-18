@@ -348,8 +348,9 @@ var proxyChains = []string{"transparent_proxy", "transparent_proxy6", "transpare
 
 // RenderAndLoadProxyRules renders proxy.nft from template and loads via nft.
 // Every set the template references must already exist, both in the kernel and as
-// a state file: fw4 reads the whole state directory on reload and fails as a whole
-// when proxy.nft names a set no file defines.
+// a state file. On a cold start (boot, fw4 restart) fw4 builds its table from the
+// state directory alone and fails as a whole when proxy.nft names a set no file
+// defines; a hot reload hides this, because the kernel still has the set.
 func (m *NftManager) RenderAndLoadProxyRules() error {
 	m.mu.Lock()
 	defer m.mu.Unlock()

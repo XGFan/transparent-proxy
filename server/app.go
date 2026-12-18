@@ -40,8 +40,8 @@ func NewApp(config *AppConfig, nft *NftManager, checker *Checker, chnRoute *ChnR
 // Bootstrap ensures nft sets exist, syncs them to files, and renders proxy rules.
 //
 // Order matters: every set proxy.nft references gets its state file and its kernel
-// set first, and only then is proxy.nft written. fw4 reloads from the state
-// directory at any time and fails as a whole on a reference to an undefined set.
+// set first, and only then is proxy.nft written. On a cold start fw4 loads the state
+// directory alone and fails as a whole on a reference to an undefined set.
 func (app *App) Bootstrap() error {
 	if err := app.nft.EnsureSetsExist(app.config.Nft.Sets); err != nil {
 		return fmt.Errorf("ensure nft sets: %w", err)

@@ -331,6 +331,7 @@ $0 !~ /^Package: luci-app-transparent-proxy(\n|$)/\
     /www/luci-static/resources/view/transparent-proxy/index.js \
     /etc/init.d/transparent-proxy \
     /etc/hotplug.d/iface/80-ifup-wan \
+    /usr/share/transparent-proxy/policy-route.sh \
     /etc/nftables.d/direct_dst.nft \
     /etc/nftables.d/direct_src.nft \
     /etc/nftables.d/proxy.nft \
@@ -365,6 +366,7 @@ assert_service_only_result() {
 
   for path in \
     /etc/hotplug.d/iface/80-ifup-wan \
+    /usr/share/transparent-proxy/policy-route.sh \
     /etc/nftables.d/direct_dst.nft \
     /etc/nftables.d/proxy.nft
   do

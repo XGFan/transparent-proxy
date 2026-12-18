@@ -587,7 +587,7 @@ chnroute:
 | `chnroute.nft` / `chnroute6.nft` | 动态 | ChnRouteManager 生成，载入内核并写入 `state_path/`；拉取失败时先写空集合 |
 | `reserved_ip6.nft` | 静态内容 | 服务启动时写入 `state_path/`（内容在 `sets.go`） |
 
-被规则引用的集合必须先有文件：fw4 重载时读整个 `state_path/`，引用了没有文件定义的集合会整体加载失败。
+被规则引用的集合必须先有文件：冷启动时 fw4 只靠 `state_path/` 里的文件建表，引用了没有文件定义的集合会整体加载失败（热 reload 时内核里已有的集合会让引用解析通过，看不出来）。
 
 fw4 重启时自动从 `state_path/` 加载所有 `.nft` 文件，代理状态和 set 内容均能恢复。
 

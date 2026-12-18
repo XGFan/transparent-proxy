@@ -227,6 +227,7 @@ reset_guest_layout() {
   for path in \
     /etc/init.d/transparent-proxy \
     /etc/hotplug.d/iface/80-ifup-wan \
+    /usr/share/transparent-proxy/policy-route.sh \
     /etc/nftables.d/direct_dst.nft \
     /etc/nftables.d/direct_src.nft \
     /etc/nftables.d/proxy.nft \
@@ -256,6 +257,7 @@ assert_install_result() {
 
   for path in \
     /etc/hotplug.d/iface/80-ifup-wan \
+    /usr/share/transparent-proxy/policy-route.sh \
     /etc/nftables.d/direct_dst.nft \
     /etc/nftables.d/proxy.nft
   do

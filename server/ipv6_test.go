@@ -161,7 +161,7 @@ func TestRefreshHooks(t *testing.T) {
 	})
 }
 
-// fw4 重载时读整个 state 目录，规则引用了没有文件定义的集合就整体加载失败。
+// 冷启动时 fw4 只靠 state 目录里的文件建表，规则引用了没有文件定义的集合就整体加载失败。
 // reserved_ip 由 ipk 安装，其余被引用的集合都必须在 Bootstrap 之后有文件。
 func TestBootstrap_EveryReferencedSetHasAStateFile(t *testing.T) {
 	for _, fetchFails := range []bool{false, true} {

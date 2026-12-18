@@ -473,9 +473,19 @@ case "$route_output" in
   *'dev lo'*) ;;
   *) exit 1 ;;
 esac
+
+# IPv6 同样要有一份；busybox 的 ip 要用 table all 才列得出 v6 的 local 路由
+rule6_count="$(ip -6 rule show | grep -c 'fwmark 0x1 lookup 100' || true)"
+route6_output="$(ip -6 route show table all | grep 'table 100' || true)"
+
+[ "$rule6_count" = '1' ]
+case "$route6_output" in
+  *'dev lo'*) ;;
+  *) exit 1 ;;
+esac
 EOF
 
-  log 'ifup 语义断言通过：fwmark rule 与 table 100 路由均已出现'
+  log 'ifup 语义断言通过：IPv4、IPv6 的 fwmark rule 与 table 100 路由均已出现'
 }
 
 assert_ifdown_applied() {
@@ -487,9 +497,15 @@ route_output="$(ip route show table 100 || true)"
 
 [ "$rule_count" = '0' ]
 [ -z "$route_output" ]
+
+rule6_count="$(ip -6 rule show | grep -c 'fwmark 0x1 lookup 100' || true)"
+route6_output="$(ip -6 route show table all | grep 'table 100' || true)"
+
+[ "$rule6_count" = '0' ]
+[ -z "$route6_output" ]
 EOF
 
-  log 'ifdown 语义断言通过：fwmark rule 与 table 100 路由均已清理'
+  log 'ifdown 语义断言通过：IPv4、IPv6 的 fwmark rule 与 table 100 路由均已清理'
 }
 
 classify_repeated_result() {
