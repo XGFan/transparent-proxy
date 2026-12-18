@@ -38,6 +38,7 @@ cd server && go build -o transparent-proxy .  # 嵌入前端的单二进制
 ## 核心功能
 
 - **多级流量决策** — 通过 4 个 nft set（proxy_src/dst, direct_src/dst）+ chnroute 实现分层路由
+- **IPv6 分流** — 白名单设备的 IPv6 流量按同样的分层规则走（chnroute6 + 对应的例外名单）
 - **健康检查** — 自动检测代理可用性，支持 SOCKS5 代理探测、Bark 推送通知
 - **Web 管理** — 实时增删 IP 规则，配置编辑，无需重启
 - **OpenWrt 原生集成** — fw4 自定义链注入，procd 服务管理，IPK 包分发

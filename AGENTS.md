@@ -81,7 +81,18 @@ Woodpecker（`.woodpecker.yaml`，push 到 `master`）：构建 x86_64 ipk（含
 
 ### nft 文件
 - 静态（ipk 安装到 `/etc/nftables.d/`）：`reserved_ip.nft`（保留地址 set）、`v6block.nft`（IPv6 DHCPv6 input/forward 过滤，引用 `@allow_v6_mac`）
-- 运行时由模板渲染：`proxy.nft`（tproxy 链，用配置的端口/mark）、`transparent.nft`（mangle 挂钩，用配置的 LAN 接口）、`set.nft`（set 定义）
+- 运行时由模板渲染：`proxy.nft`（tproxy 链，用配置的端口/mark/LAN 接口）、`transparent.nft`（mangle 挂钩，用配置的 LAN 接口）、`set.nft`（set 定义）
+- 服务启动时生成：`reserved_ip6.nft`（内容在 `sets.go`）、`chnroute.nft` / `chnroute6.nft`（拉取失败时先写空集合）
+- **被规则引用的集合必须先有文件**：fw4 重载时读整个 `state_path`，`proxy.nft` 引用了没有文件定义的集合就整体加载失败。`Bootstrap` 的顺序（集合文件 → `proxy.nft` → 挂钩）不能调换；新增被引用的集合时在 `sets.go` 登记类型，`TestBootstrap_EveryReferencedSetHasAStateFile` 会检查
+- 集合类型按名字查 `sets.go` 的 `knownSetTypes`（未登记的按 `ipv4_addr`）；`requiredSets` 在加载配置时自动补进 `nft.sets`
+
+### IPv6
+- 只有 `allow_v6_mac` 里的设备能拿公网 IPv6 地址（`v6block.nft`）；它们的 IPv6 转发流量在 `mangle_prerouting` 跳进 `transparent_proxy6`，逻辑与 IPv4 对称：发往本机/LAN/保留段/`chnroute6` 的直连，其余 tproxy 到 `[::1]`
+- 例外名单：目的地址 `direct_dst6` / `proxy_dst6`（`ipv6_addr`）；源按 MAC `direct_src6` / `proxy_src6`（`ether_addr`）。IPv4 的 `direct_src` / `proxy_src` 按 IP，两族各管各的
+- `transparent_proxy6` 第一条是 `ct direction reply return`：LAN 设备上被外网连入的服务，回包不能被当成出站流量截走
+- 路由器自身发出的 IPv6 不进代理（`transparent_proxy_mask` 对 IPv6 直接 return）
+- 策略路由（fwmark 1 → table 100 → lo，两族各一份）由 `/usr/share/transparent-proxy/policy-route.sh` 建，服务启动和 WAN 上线时调用
+- 强制代理端口要在 `::1` 上有透明监听，`proxy_src6` / `proxy_dst6` 才生效；没有监听时这两类流量按普通规则走
 
 ### 前端（`portal/src/`）
 按面板契约（console 仓库 `docs/panel-contract.md`）产出单文件自包含 ES module。

@@ -19,6 +19,12 @@ case "${action}" in
       /etc/nftables.d/direct_dst.nft \
       /etc/nftables.d/allow_v6_mac.nft \
       /etc/nftables.d/chnroute.nft \
+      /etc/nftables.d/chnroute6.nft \
+      /etc/nftables.d/reserved_ip6.nft \
+      /etc/nftables.d/proxy_src6.nft \
+      /etc/nftables.d/proxy_dst6.nft \
+      /etc/nftables.d/direct_src6.nft \
+      /etc/nftables.d/direct_dst6.nft \
       /usr/share/nftables.d/table-post/transparent.nft
     do
       rm -f "${path}"

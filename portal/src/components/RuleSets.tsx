@@ -1,5 +1,16 @@
 import type { RuleSetView } from '../lib/api/client';
 
+// 输入提示按集合的元素类型给，后端按同一类型校验。
+const INPUT_HINT: Record<string, string> = {
+  ipv4_addr: 'IPv4 / CIDR / 区间',
+  ipv6_addr: 'IPv6 / 前缀 / 区间',
+  ether_addr: 'MAC 地址',
+};
+
+function inputHint(type: string): string {
+  return INPUT_HINT[type] ?? 'IP / CIDR / 区间';
+}
+
 interface RuleFeedback {
   loading: boolean;
   error: string | null;
@@ -54,7 +65,7 @@ export function RuleSets({ rules, drafts, feedback, onDraftChange, onAdd, onRemo
                   <ul className="rule-list">
                     {set.elems.map((elem, idx) => (
                       <li key={`${set.name}-${elem}-${idx}`}>
-                        {/* IP / CIDR 是数据标识，走 code 样式（§3/§9） */}
+                        {/* 地址 / MAC 是数据标识，走 code 样式（§3/§9） */}
                         <span className="code">{elem}</span>
                         <button
                           type="button"
@@ -71,7 +82,7 @@ export function RuleSets({ rules, drafts, feedback, onDraftChange, onAdd, onRemo
                 ) : (
                   <div className="empty">
                     <p>暂无规则</p>
-                    <p>在下方填入 IP / CIDR 后添加一条</p>
+                    <p>在下方填入{inputHint(set.type)}后添加一条</p>
                   </div>
                 )}
 
@@ -80,7 +91,7 @@ export function RuleSets({ rules, drafts, feedback, onDraftChange, onAdd, onRemo
                 <div className="rule-add">
                   <input
                     type="text"
-                    placeholder="IP / CIDR / 区间"
+                    placeholder={inputHint(set.type)}
                     value={drafts[set.name] || ''}
                     onInput={e => onDraftChange(set.name, (e.target as HTMLInputElement).value)}
                     disabled={feedback.loading}

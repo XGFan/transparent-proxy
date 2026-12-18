@@ -22,7 +22,11 @@ fail() {
     if [ "${HAVE_PREV:-0}" = 1 ]; then
         echo "装回上一个验证通过的版本…" >&2
         opkg install --force-downgrade "$LASTGOOD" >/dev/null 2>&1 || true
+        # 新版写下的挂钩可能引用旧版没有的链（如 transparent_proxy6）；旧版启动时不会重写挂钩，
+        # 留着它下次 fw4 reload 会整体失败。去掉后由旧版按自己的模板重新开启代理。
+        sed -i '/transparent_proxy6/d' /usr/share/nftables.d/table-post/transparent.nft 2>/dev/null || true
         /etc/init.d/transparent-proxy restart || true
+        fw4 reload >/dev/null 2>&1 || true
         sleep 3
         pidof transparent-proxy >/dev/null 2>&1 \
             && echo "已回滚,上一版在跑" >&2 \
@@ -79,8 +83,19 @@ api_key=$(sed -n 's/^api_key:[[:space:]]*//p' "$CFG" 2>/dev/null | tr -d '"' | h
 wget -q -O /dev/null -T 5 --header="X-Api-Key: $api_key" http://127.0.0.1:1444/api/status \
     || fail "API 不应答或拒绝了 api_key(配置可能没加载成功)"
 
+# 规则层面的校验：服务和 API 都在，不等于 nft 规则是完整的。
+# fw4 check 按 fw4 实际会加载的内容（含 /etc/nftables.d 和 table-post）做一次语法与引用检查，
+# 被引用的集合缺文件、挂钩指向不存在的链，都会在这里失败，而不是等到下次 reload 才暴露。
+fw4 check >/dev/null 2>&1 || fail "fw4 check 未通过（nft 规则或其引用的集合不完整）"
+for chain in transparent_proxy transparent_proxy6 transparent_proxy_mask; do
+    nft list chain inet fw4 "$chain" >/dev/null 2>&1 || fail "nft 链 $chain 不存在"
+done
+for fam in -4 -6; do
+    ip "$fam" rule list | grep -q 'fwmark 0x1.*lookup 100' || fail "缺少 ip $fam 的 fwmark 策略路由"
+done
+
 # 只有验证全过的 ipk 才有资格当回滚目标。
 mkdir -p "$LASTGOOD_DIR"
 cp "$svc_ipk" "$LASTGOOD.new" && mv "$LASTGOOD.new" "$LASTGOOD"
 
-echo "部署校验通过: 服务在跑，/panel.js 可达，API 鉴权正常"
+echo "部署校验通过: 服务在跑，/panel.js 可达，API 鉴权正常，nft 规则与策略路由完整"

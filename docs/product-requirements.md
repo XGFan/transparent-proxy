@@ -38,12 +38,18 @@ OpenWrt 路由器上的**透明代理管理工具**。路由器上已运行成�
 | proxy_dst | ipv4_addr | 按目标 IP 强制代理 | 特定网站 IP 走代理 |
 | direct_dst | ipv4_addr | 按目标 IP 强制直连 | 已知安全服务直连 |
 | allow_v6_mac | ether_addr | IPv6 白名单设备 | 允许使用 IPv6 的 LAN 设备 |
+| proxy_src6 | ether_addr | 按源 MAC 强制代理（IPv6） | 指定设备的 IPv6 流量全部走代理 |
+| direct_src6 | ether_addr | 按源 MAC 强制直连（IPv6） | 指定设备的 IPv6 流量绕过代理 |
+| proxy_dst6 | ipv6_addr | 按目标地址强制代理（IPv6） | 特定 IPv6 目标走代理 |
+| direct_dst6 | ipv6_addr | 按目标地址强制直连（IPv6） | 代理出口自身的 IPv6 地址等 |
 
 **自动管理的 sets**（程序生成，不通过 Web 编辑）：
 
 | Set 名称 | 语义 | 生成方式 |
 |-----------|------|----------|
 | chnroute | 中国大陆 IP 段 | APNIC 数据自动拉取 |
+| chnroute6 | 中国大陆 IPv6 段 | 同一次 APNIC 拉取 |
+| reserved_ip6 | IPv6 保留地址（环回、ULA、链路本地、组播等） | 服务启动时写入 |
 
 **静态 sets**（随包安装，不可修改）：
 
@@ -58,6 +64,27 @@ OpenWrt 路由器上的**透明代理管理工具**。路由器上已运行成�
 - **input 链**：非白名单设备的 DHCPv6 请求被阻止（不分配有状态 IPv6 地址）
 - 链路本地 IPv6（NDP、mDNS 等）不受影响，所有设备的局域网 IPv6 功能正常
 - `allow_v6_mac` 通过 Web 界面管理，与 IP set 管理方式一致
+
+### 2.4 IPv6 分流
+
+白名单设备的 IPv6 转发流量与 IPv4 走同一套分层决策，优先级从高到低：
+
+| 优先级 | 匹配条件 | 动作 | 说明 |
+|--------|----------|------|------|
+| 1 | 已有连接的回包方向 | 直连 | 外网连入 LAN 设备的连接，回包原路返回 |
+| 2 | mark=0xff | 直连 | 代理软件自身流量，防环 |
+| 3 | 目标是路由器自身或 LAN | 直连 | 含下发给下游的前缀 |
+| 4 | 目标 ∈ reserved_ip6 | 直连 | 保留地址 |
+| 5 | 源 MAC ∈ proxy_src6 | 代理 → [::1]:1082 | 强制走代理的设备 |
+| 6 | 源 MAC ∈ direct_src6 | 直连 | 强制直连的设备 |
+| 7 | 目标 ∈ proxy_dst6 | 代理 → [::1]:1082 | 强制走代理的目标 |
+| 8 | 目标 ∈ direct_dst6 | 直连 | 强制直连的目标 |
+| 9 | 目标 ∈ chnroute6 | 直连 | 中国大陆 IPv6 |
+| 10 | 其余流量 | 代理 → [::1]:1081 | 默认走代理 |
+
+- 源的例外按 MAC：IPv6 源地址不稳定，白名单本身也按 MAC。IPv4 的 `proxy_src` / `direct_src` 仍按 IP，两族互不影响。
+- 路由器自身发出的 IPv6 流量不进代理。
+- 代理软件需要在 `[::1]` 的对应端口上有透明监听。
 
 ## 3. 功能需求
 
@@ -124,7 +151,8 @@ OpenWrt 路由器上的**透明代理管理工具**。路由器上已运行成�
 | 脚本 | 路径 | 用途 |
 |------|------|------|
 | init.d 服务脚本 | `/etc/init.d/transparent-proxy` | procd 管理的服务启停、自动重启 |
-| WAN hotplug | `/etc/hotplug.d/iface/80-ifup-wan` | WAN 上线时设置 fwmark 策略路由（`ip rule add fwmark 1 table 100`），WAN 下线时清理 |
+| WAN hotplug | `/etc/hotplug.d/iface/80-ifup-wan` | WAN 上线时设置 fwmark 策略路由，WAN 下线时清理 |
+| 策略路由脚本 | `/usr/share/transparent-proxy/policy-route.sh` | `up`/`down`：IPv4、IPv6 各建一份 `fwmark 1 → table 100 → lo`；服务启动和 WAN hotplug 都调用它 |
 
 **策略路由是 tproxy 工作的前提**：nft 的 `tproxy` action 为报文打上 `fwmark=1`，策略路由将 fwmark=1 的流量导向 loopback，代理软件才能接收。
 
@@ -150,6 +178,7 @@ IPK 直接安装所有文件到目标路径（不使用 bootstrap 自释放机�
 | `/usr/bin/transparent-proxy` | Go 二进制 |
 | `/etc/init.d/transparent-proxy` | procd 服务脚本 |
 | `/etc/hotplug.d/iface/80-ifup-wan` | WAN 策略路由 hotplug |
+| `/usr/share/transparent-proxy/policy-route.sh` | 策略路由脚本（IPv4 + IPv6） |
 | `/etc/nftables.d/reserved_ip.nft` | RFC 保留地址 set（静态） |
 | `/etc/nftables.d/v6block.nft` | IPv6 过滤规则链（静态，引用 @allow_v6_mac） |
 
@@ -170,6 +199,9 @@ IPK 直接安装所有文件到目标路径（不使用 bootstrap 自释放机�
 | `/etc/nftables.d/direct_dst.nft` | 用户操作 | 同上 |
 | `/etc/nftables.d/allow_v6_mac.nft` | 用户操作 | 用户管理的 MAC set |
 | `/etc/nftables.d/chnroute.nft` | APNIC 拉取 | 中国 IP 段 |
+| `/etc/nftables.d/chnroute6.nft` | APNIC 拉取 | 中国 IPv6 段 |
+| `/etc/nftables.d/reserved_ip6.nft` | 服务启动时写入 | IPv6 保留地址 set |
+| `/etc/nftables.d/{proxy,direct}_{src,dst}6.nft` | 用户操作 | IPv6 的例外名单 |
 | `/usr/share/nftables.d/table-post/transparent.nft` | 模板渲染 | 代理启用时的持久化副本（含接口名配置） |
 
 ## 4. 非功能需求
@@ -189,11 +221,11 @@ IPK 直接安装所有文件到目标路径（不使用 bootstrap 自释放机�
 | 代理规则链（proxy.nft） | Go 模板渲染写入 `state_path/proxy.nft` | fw4 启动时自动加载 |
 | 用户管理的 IP set（proxy_src 等） | 每次增删后写 `state_path/<set>.nft` | fw4 启动时自动加载 |
 | allow_v6_mac | 每次增删后写 `state_path/allow_v6_mac.nft` | fw4 启动时自动加载 |
-| chnroute | 写 `state_path/chnroute.nft` | fw4 启动时自动加载 |
+| chnroute / chnroute6 | 刷新后立即载入内核并写 `state_path/chnroute{,6}.nft` | fw4 启动时自动加载 |
 | reserved_ip | IPK 安装到 `state_path/reserved_ip.nft`（静态） | fw4 启动时自动加载 |
 | v6block 规则链 | IPK 安装到 `state_path/v6block.nft`（静态） | fw4 启动时自动加载 |
 | 透明代理开关 | 启用时：Go 渲染 transparent 模板 → 包裹为 full 版本 `nft -f` 加载 → 写入 fw4 table-post 目录 | fw4 启动时自动加载 |
-| 策略路由（fwmark） | hotplug 脚本设置 | WAN 上线时自动执行 |
+| 策略路由（fwmark） | `policy-route.sh` 设置 | 服务启动、WAN 上线时自动执行 |
 | 应用配置 | YAML 文件（conffile，升级保留） | 程序启动时读取 |
 
 ## 6. 不在范围内

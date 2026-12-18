@@ -153,9 +153,11 @@ set proxy_dst {
 TPROXY 必须配合策略路由使用：
 
 ```bash
-# WAN 接口上线时自动配置（80-ifup-wan）
-ip rule add fwmark 1 table 100
-ip route add local 0.0.0.0/0 dev lo table 100
+# 服务启动、WAN 接口上线时由 policy-route.sh up 配置，IPv4、IPv6 各一份
+ip -4 rule add fwmark 1 table 100
+ip -4 route replace local 0.0.0.0/0 dev lo table 100
+ip -6 rule add fwmark 1 table 100
+ip -6 route replace local ::/0 dev lo table 100
 ```
 
 **工作原理**：
@@ -558,7 +560,7 @@ checker:
   bark_token: ""         # 可选，Bark 推送 token
 nft:
   state_path: /etc/nftables.d
-  sets: [direct_src, direct_dst, proxy_src, proxy_dst, allow_v6_mac]
+  sets: [direct_src, direct_dst, proxy_src, proxy_dst, allow_v6_mac, direct_src6, proxy_src6, direct_dst6, proxy_dst6]
 chnroute:
   auto_refresh: true
   refresh_interval: 168h
@@ -582,7 +584,10 @@ chnroute:
 | `reserved_ip.nft` | 静态 | IPK 安装到 `state_path/` |
 | `v6block.nft` | 静态 | IPK 安装到 `state_path/` |
 | `{set_name}.nft` | 动态 | Go 每次 set 增删后自动 `syncSetToFile` |
-| `chnroute.nft` | 动态 | ChnRouteManager 生成，写入 `state_path/` |
+| `chnroute.nft` / `chnroute6.nft` | 动态 | ChnRouteManager 生成，载入内核并写入 `state_path/`；拉取失败时先写空集合 |
+| `reserved_ip6.nft` | 静态内容 | 服务启动时写入 `state_path/`（内容在 `sets.go`） |
+
+被规则引用的集合必须先有文件：fw4 重载时读整个 `state_path/`，引用了没有文件定义的集合会整体加载失败。
 
 fw4 重启时自动从 `state_path/` 加载所有 `.nft` 文件，代理状态和 set 内容均能恢复。
 
@@ -601,6 +606,10 @@ fw4 重启时自动从 `state_path/` 加载所有 `.nft` 文件，代理状态�
 |   +-- reserved_ip.nft         # 保留地址 Set（IPK 安装）
 |   +-- v6block.nft             # IPv6 过滤规则（IPK 安装）
 |   +-- chnroute.nft            # 中国 IP 路由表（Go 定期刷新）
+|   +-- chnroute6.nft           # 中国 IPv6 路由表（同上）
+|   +-- reserved_ip6.nft        # IPv6 保留地址 Set（服务启动时写入）
+|   +-- {proxy,direct}_src6.nft # IPv6 源例外（按 MAC）
+|   +-- {proxy,direct}_dst6.nft # IPv6 目的例外
 |
 +-- transparent-proxy/
 |   +-- config.yaml             # 主配置文件
@@ -638,10 +647,14 @@ start_service() {
 ```bash
 #!/bin/sh
 [ "$ACTION" = "ifup" -a "$INTERFACE" = "wan" ] && {
-    ip rule add fwmark 1 table 100
-    ip route add local 0.0.0.0/0 dev lo table 100
+    /usr/share/transparent-proxy/policy-route.sh up
+}
+[ "$ACTION" = "ifdown" -a "$INTERFACE" = "wan" ] && {
+    /usr/share/transparent-proxy/policy-route.sh down
 }
 ```
+
+`policy-route.sh` 给 IPv4、IPv6 各建一份 `fwmark 1 → table 100 → lo`；init 脚本启动服务前也会调用一次 `up`。
 
 ### 代理启用/禁用机制
 

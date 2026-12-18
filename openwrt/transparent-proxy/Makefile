@@ -41,6 +41,10 @@ define Package/transparent-proxy/install
 	$(INSTALL_DIR) $(1)/etc/hotplug.d/iface
 	$(INSTALL_BIN) ../../files/etc/hotplug.d/iface/80-ifup-wan $(1)/etc/hotplug.d/iface/80-ifup-wan
 
+	# Policy routing helper (called by init and hotplug)
+	$(INSTALL_DIR) $(1)/usr/share/transparent-proxy
+	$(INSTALL_BIN) ../../files/usr/share/transparent-proxy/policy-route.sh $(1)/usr/share/transparent-proxy/policy-route.sh
+
 	# Static nft rules
 	$(INSTALL_DIR) $(1)/etc/nftables.d
 	$(INSTALL_DATA) ../../files/etc/nftables.d/reserved_ip.nft $(1)/etc/nftables.d/reserved_ip.nft
@@ -117,6 +121,12 @@ case "$${action}" in
       /etc/nftables.d/direct_dst.nft \
       /etc/nftables.d/allow_v6_mac.nft \
       /etc/nftables.d/chnroute.nft \
+      /etc/nftables.d/chnroute6.nft \
+      /etc/nftables.d/reserved_ip6.nft \
+      /etc/nftables.d/proxy_src6.nft \
+      /etc/nftables.d/proxy_dst6.nft \
+      /etc/nftables.d/direct_src6.nft \
+      /etc/nftables.d/direct_dst6.nft \
       /usr/share/nftables.d/table-post/transparent.nft
     do
       rm -f "$${path}"

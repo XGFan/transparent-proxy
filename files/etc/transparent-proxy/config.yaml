@@ -24,6 +24,10 @@ nft:
         - proxy_src
         - proxy_dst
         - allow_v6_mac
+        - direct_src6
+        - proxy_src6
+        - direct_dst6
+        - proxy_dst6
 chnroute:
     auto_refresh: true
     refresh_interval: 168h

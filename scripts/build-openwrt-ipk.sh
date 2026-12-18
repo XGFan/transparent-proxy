@@ -347,6 +347,11 @@ build_service_ipk_locally() {
   cp "${files_root}/etc/hotplug.d/iface/80-ifup-wan" "${data_root}/etc/hotplug.d/iface/80-ifup-wan"
   chmod 0755 "${data_root}/etc/hotplug.d/iface/80-ifup-wan"
 
+  # Policy routing helper (called by init and hotplug)
+  mkdir -p "${data_root}/usr/share/transparent-proxy"
+  cp "${files_root}/usr/share/transparent-proxy/policy-route.sh" "${data_root}/usr/share/transparent-proxy/policy-route.sh"
+  chmod 0755 "${data_root}/usr/share/transparent-proxy/policy-route.sh"
+
   # Static nft rules
   mkdir -p "${data_root}/etc/nftables.d"
   cp "${files_root}/etc/nftables.d/reserved_ip.nft" "${data_root}/etc/nftables.d/reserved_ip.nft"
