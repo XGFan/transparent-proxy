@@ -87,7 +87,9 @@ wget -q -O /dev/null -T 5 --header="X-Api-Key: $api_key" http://127.0.0.1:1444/a
 # 按「冷启动」检查：把 fw4 要加载的完整规则换个表名交给 nft -c。fw4 check / reload 是对着内核里
 # 现有的 fw4 表做的，已经存在的集合和链会让引用解析通过，被引用的集合缺文件、挂钩指向没有定义的链
 # 这类问题要到下次开机才暴露，那时防火墙整体加载失败。换表名后只能靠文件里的定义解析。
-fw4 print 2>/dev/null | sed 's/inet fw4/inet fw4_coldcheck/g' | nft -c -f - >/dev/null 2>&1 \
+# 开了流量卸载时 fw4 print 开头有一行 delete flowtable（只在内核里已有 flowtable 时才输出，
+# 冷启动没有这行）；新表里没有这个 flowtable，不去掉它检查必然失败。
+fw4 print 2>/dev/null | sed -e '/^delete flowtable /d' -e 's/inet fw4/inet fw4_coldcheck/g' | nft -c -f - >/dev/null 2>&1 \
     || fail "nft 规则冷启动检查未通过（规则引用了没有文件定义的集合或链）"
 fw4 check >/dev/null 2>&1 || fail "fw4 check 未通过"
 for chain in transparent_proxy transparent_proxy6 transparent_proxy_mask; do

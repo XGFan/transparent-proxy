@@ -83,7 +83,7 @@ Woodpecker（`.woodpecker.yaml`，push 到 `master`）：构建 x86_64 ipk（含
 - 静态（ipk 安装到 `/etc/nftables.d/`）：`reserved_ip.nft`（保留地址 set）、`v6block.nft`（IPv6 DHCPv6 input/forward 过滤，引用 `@allow_v6_mac`）
 - 运行时由模板渲染：`proxy.nft`（tproxy 链，用配置的端口/mark/LAN 接口）、`transparent.nft`（mangle 挂钩，用配置的 LAN 接口）、`set.nft`（set 定义）
 - 服务启动时生成：`reserved_ip6.nft`（内容在 `sets.go`）、`chnroute.nft` / `chnroute6.nft`（拉取失败时先写空集合）
-- **被规则引用的集合必须先有文件**：冷启动（开机、`fw4 restart`）时 fw4 只靠 `state_path` 里的文件建表，`proxy.nft` 引用了没有文件定义的集合就整体加载失败。热 `fw4 reload` 和 `fw4 check` 看不出来：内核里已有的集合和链会让引用解析通过。`Bootstrap` 的顺序（集合文件 → `proxy.nft` → 挂钩）不能调换；新增被引用的集合时在 `sets.go` 登记类型，`TestBootstrap_EveryReferencedSetHasAStateFile` 会检查；`ci-deploy.sh` 用换表名的 `nft -c` 做冷启动检查
+- **被规则引用的集合必须先有文件**：冷启动（开机、`fw4 restart`）时 fw4 只靠 `state_path` 里的文件建表，`proxy.nft` 引用了没有文件定义的集合就整体加载失败。热 `fw4 reload` 和 `fw4 check` 看不出来：内核里已有的集合和链会让引用解析通过。`Bootstrap` 的顺序（集合文件 → `proxy.nft` → 挂钩）不能调换；新增被引用的集合时在 `sets.go` 登记类型，`TestBootstrap_EveryReferencedSetHasAStateFile` 会检查；`ci-deploy.sh` 用换表名的 `nft -c` 做冷启动检查（要先去掉 `fw4 print` 里的 `delete flowtable` 行）
 - 集合类型按名字查 `sets.go` 的 `knownSetTypes`（未登记的按 `ipv4_addr`）；`requiredSets` 在加载配置时自动补进 `nft.sets`
 
 ### IPv6
