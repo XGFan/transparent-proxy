@@ -97,6 +97,8 @@ for chain in transparent_proxy transparent_proxy6 transparent_proxy_mask; do
 done
 for fam in -4 -6; do
     ip "$fam" rule list | grep -q 'fwmark 0x1.*lookup 100' || fail "缺少 ip $fam 的 fwmark 策略路由"
+    # 规则在、路由没装上时代理同样不通。要用 table all：ip -6 route show table 100 不列出 local 类型的路由
+    ip "$fam" route show table all | grep -q '^local default dev lo table 100 ' || fail "table 100 缺少 ip $fam 的本地投递路由"
 done
 
 # 只有验证全过的 ipk 才有资格当回滚目标。
