@@ -341,6 +341,41 @@ func TestAPI_PutChecker_ValidUpdate(t *testing.T) {
 	}
 }
 
+// 请求体里没有的字段必须保持原值，否则改一次地址就会丢掉代理和通知配置。
+func TestAPI_PutChecker_KeepsFieldsNotInRequest(t *testing.T) {
+	app := testApp(t)
+	config := *app.Config()
+	config.Checker.OnFailure = "keep"
+	config.Checker.Proxy = "127.0.0.1:1080"
+	config.Checker.BarkToken = "token"
+	config.Checker.BarkServer = "https://bark.example.com"
+	app.UpdateConfig(&config)
+
+	body := `{
+		"enabled": true,
+		"method": "GET",
+		"url": "http://example.com",
+		"timeout": "5s",
+		"failure_threshold": 5,
+		"interval": "60s"
+	}`
+	w := doRequest(testRouter(app), "PUT", "/api/checker", body)
+	if w.Code != http.StatusOK {
+		t.Fatalf("status code = %d, want 200\nbody: %s", w.Code, w.Body.String())
+	}
+
+	saved, err := LoadConfig(app.configPath)
+	if err != nil {
+		t.Fatalf("LoadConfig: %v", err)
+	}
+	want := config.Checker
+	want.Method, want.URL, want.Host = "GET", "http://example.com", ""
+	want.Timeout, want.FailureThreshold, want.Interval = "5s", 5, "60s"
+	if saved.Checker != want {
+		t.Errorf("saved checker = %+v\nwant %+v", saved.Checker, want)
+	}
+}
+
 func TestAPI_PutChecker_InvalidMethod(t *testing.T) {
 	app := testApp(t)
 	router := testRouter(app)

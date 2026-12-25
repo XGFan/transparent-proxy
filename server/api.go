@@ -218,16 +218,14 @@ func handleCheckerUpdate(c *gin.Context, app *App) {
 	}
 
 	config := *app.Config()
-	config.Checker = CheckerConfig{
-		Enabled:          req.Enabled,
-		Method:           strings.ToUpper(strings.TrimSpace(req.Method)),
-		URL:              strings.TrimSpace(req.URL),
-		Host:             strings.TrimSpace(req.Host),
-		Timeout:          strings.TrimSpace(req.Timeout),
-		Interval:         strings.TrimSpace(req.Interval),
-		FailureThreshold: req.FailureThreshold,
-		OnFailure:        app.Config().Checker.OnFailure, // preserve existing on_failure
-	}
+	// 只改请求里有的字段，on_failure、proxy、bark_* 保持原值
+	config.Checker.Enabled = req.Enabled
+	config.Checker.Method = strings.ToUpper(strings.TrimSpace(req.Method))
+	config.Checker.URL = strings.TrimSpace(req.URL)
+	config.Checker.Host = strings.TrimSpace(req.Host)
+	config.Checker.Timeout = strings.TrimSpace(req.Timeout)
+	config.Checker.Interval = strings.TrimSpace(req.Interval)
+	config.Checker.FailureThreshold = req.FailureThreshold
 	config.applyDefaults()
 	if err := config.validate(); err != nil {
 		apiBadRequest(c, "invalid checker config", err)
