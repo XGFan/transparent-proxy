@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -8,7 +9,9 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/gin-gonic/gin"
 	"gopkg.in/yaml.v3"
@@ -587,4 +590,100 @@ func TestAPI_PutConfig_LanInterfaceValidation(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestAPI_PutConfig_RejectsLoopbackSSRFAndSendsNoRequests(t *testing.T) {
+	var hits atomic.Int32
+	sink := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits.Add(1)
+		w.WriteHeader(http.StatusServiceUnavailable)
+	}))
+	defer sink.Close()
+
+	app := testApp(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	app.checker.Start(ctx)
+	router := testRouter(app)
+
+	cfg := app.Config()
+	payload := editableConfig{
+		Listen:   cfg.Listen,
+		Proxy:    cfg.Proxy,
+		ChnRoute: cfg.ChnRoute,
+		Checker: CheckerConfig{
+			Enabled:          true,
+			Method:           "GET",
+			URL:              sink.URL + "/probe",
+			Host:             "internal.canary.local",
+			FailureThreshold: 1,
+			OnFailure:        "keep",
+			BarkToken:        "canary-token",
+			BarkServer:       sink.URL + "/bark",
+		},
+	}
+	raw, err := json.Marshal(payload)
+	if err != nil {
+		t.Fatalf("json.Marshal: %v", err)
+	}
+
+	w := doRequest(router, "PUT", "/api/config", string(raw))
+	if w.Code != http.StatusBadRequest {
+		t.Fatalf("status code = %d, want 400\nbody: %s", w.Code, w.Body.String())
+	}
+
+	time.Sleep(150 * time.Millisecond)
+	if hits.Load() != 0 {
+		t.Fatalf("expected 0 requests to local sink, got %d", hits.Load())
+	}
+}
+
+func TestAPI_PutConfig_And_PutChecker_RejectInvalidSSRFInputs(t *testing.T) {
+	t.Run("put_checker_rejects_loopback_and_bad_host", func(t *testing.T) {
+		cases := []struct {
+			name string
+			body string
+		}{
+			{"loopback_url", `{"enabled":true,"method":"GET","url":"http://127.0.0.1:8080/probe","host":"example.com","timeout":"5s","failure_threshold":3,"interval":"30s"}`},
+			{"localhost_url", `{"enabled":true,"method":"GET","url":"http://localhost:8080/probe","host":"example.com","timeout":"5s","failure_threshold":3,"interval":"30s"}`},
+			{"link_local_url", `{"enabled":true,"method":"GET","url":"http://169.254.169.254/latest","host":"example.com","timeout":"5s","failure_threshold":3,"interval":"30s"}`},
+			{"host_with_space", `{"enabled":true,"method":"GET","url":"http://example.com","host":"bad host","timeout":"5s","failure_threshold":3,"interval":"30s"}`},
+			{"host_with_crlf", `{"enabled":true,"method":"GET","url":"http://example.com","host":"bad\r\nhost","timeout":"5s","failure_threshold":3,"interval":"30s"}`},
+		}
+		for _, tt := range cases {
+			t.Run(tt.name, func(t *testing.T) {
+				app := testApp(t)
+				router := testRouter(app)
+				w := doRequest(router, "PUT", "/api/checker", tt.body)
+				if w.Code != http.StatusBadRequest {
+					t.Fatalf("status code = %d, want 400\nbody: %s", w.Code, w.Body.String())
+				}
+			})
+		}
+	})
+
+	t.Run("put_config_rejects_unauthenticated_loopback_proxy_change", func(t *testing.T) {
+		app := testApp(t)
+		// Simulate operator setting allow_local_proxy: true in static config.yaml
+		cfg := *app.Config()
+		cfg.Checker.AllowLocalProxy = true
+		cfg.Checker.Proxy = "127.0.0.1:1080"
+		app.config = &cfg
+		router := testRouter(app)
+
+		// Unauthenticated caller attempting to redirect checker.proxy to another loopback port must fail.
+		payload := editableConfig{
+			Listen:   cfg.Listen,
+			Proxy:    cfg.Proxy,
+			ChnRoute: cfg.ChnRoute,
+			Checker:  cfg.Checker,
+		}
+		payload.Checker.Proxy = "127.0.0.1:9999"
+		raw, _ := json.Marshal(payload)
+
+		w := doRequest(router, "PUT", "/api/config", string(raw))
+		if w.Code != http.StatusBadRequest {
+			t.Fatalf("status code = %d, want 400\nbody: %s", w.Code, w.Body.String())
+		}
+	})
 }

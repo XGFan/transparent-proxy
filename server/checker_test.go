@@ -1,16 +1,20 @@
 package main
 
 import (
+	"bytes"
 	"context"
+	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"path/filepath"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
 )
 
-func newTestChecker(t *testing.T, serverURL string) (*Checker, *MemoryNft) {
+func newTestChecker(t *testing.T, ts *httptest.Server) (*Checker, *MemoryNft) {
 	t.Helper()
 	exec := NewMemoryNft()
 	files := NewMemoryFileStore()
@@ -20,7 +24,7 @@ func newTestChecker(t *testing.T, serverURL string) (*Checker, *MemoryNft) {
 	checkerCfg := CheckerConfig{
 		Enabled:          true,
 		Method:           "HEAD",
-		URL:              serverURL,
+		URL:              ts.URL,
 		Host:             "test",
 		Timeout:          "2s",
 		Interval:         "50ms",
@@ -28,6 +32,7 @@ func newTestChecker(t *testing.T, serverURL string) (*Checker, *MemoryNft) {
 		OnFailure:        "disable",
 	}
 	checker := NewChecker(checkerCfg, nft)
+	checker.clientTransport = ts.Client().Transport
 	return checker, exec
 }
 
@@ -37,7 +42,7 @@ func TestChecker_DetectsSuccess(t *testing.T) {
 	}))
 	defer ts.Close()
 
-	checker, exec := newTestChecker(t, ts.URL)
+	checker, exec := newTestChecker(t, ts)
 
 	// Enable proxy so checker can verify it stays enabled
 	exec.mu.Lock()
@@ -73,7 +78,7 @@ func TestChecker_DisablesProxyAfterThreshold(t *testing.T) {
 	}))
 	defer ts.Close()
 
-	checker, exec := newTestChecker(t, ts.URL)
+	checker, exec := newTestChecker(t, ts)
 
 	// Enable proxy first
 	exec.mu.Lock()
@@ -128,6 +133,7 @@ func TestChecker_OnFailureKeep_DoesNotDisable(t *testing.T) {
 		OnFailure:        "keep",
 	}
 	checker := NewChecker(checkerCfg, nft)
+	checker.clientTransport = ts.Client().Transport
 
 	// Enable proxy
 	exec.mu.Lock()
@@ -173,7 +179,7 @@ func TestChecker_ReenablesOnRecovery(t *testing.T) {
 	}))
 	defer ts.Close()
 
-	checker, exec := newTestChecker(t, ts.URL)
+	checker, exec := newTestChecker(t, ts)
 
 	// Start with proxy disabled (simulating previous failure)
 	exec.mu.Lock()
@@ -277,7 +283,7 @@ func TestChecker_UpdateConfig_RestartsLoop(t *testing.T) {
 	}))
 	defer ts.Close()
 
-	checker, _ := newTestChecker(t, ts.URL)
+	checker, _ := newTestChecker(t, ts)
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -405,4 +411,220 @@ func TestBuildBarkURL(t *testing.T) {
 			}
 		})
 	}
+}
+
+type staticResolver struct {
+	ips map[string][]netip.Addr
+}
+
+func (r staticResolver) LookupNetIP(_ context.Context, _, host string) ([]netip.Addr, error) {
+	return r.ips[host], nil
+}
+
+func TestBuildCheckerClient_BlocksLoopbackDirect(t *testing.T) {
+	var hits atomic.Int32
+	sink := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits.Add(1)
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer sink.Close()
+
+	client := buildCheckerClient(2*time.Second, "", false)
+	cfg := CheckerConfig{Method: "GET", URL: sink.URL}
+	ok, err := doCheckerRequest(context.Background(), cfg, client)
+	if ok || err == nil {
+		t.Fatalf("expected loopback request to fail, got ok=%v err=%v", ok, err)
+	}
+	if hits.Load() != 0 {
+		t.Fatalf("expected 0 requests to loopback sink, got %d", hits.Load())
+	}
+}
+
+func TestSafeDialContext_BlocksDNSRebinding(t *testing.T) {
+	var hits atomic.Int32
+	sink := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits.Add(1)
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer sink.Close()
+
+	_, port, err := strings.Cut(strings.TrimPrefix(sink.URL, "http://"), ":")
+	if !err {
+		t.Fatalf("failed to extract port from %q", sink.URL)
+	}
+
+	blockedIPs := []string{
+		"127.0.0.1",
+		"::1",
+		"::ffff:127.0.0.1",
+		"169.254.169.254",
+		"fe80::1",
+		"0.0.0.0",
+		"::",
+		"224.0.0.1",
+		"ff02::1",
+	}
+
+	for _, rawIP := range blockedIPs {
+		t.Run(rawIP, func(t *testing.T) {
+			resolver := staticResolver{
+				ips: map[string][]netip.Addr{
+					"rebind.example.test": {netip.MustParseAddr(rawIP)},
+				},
+			}
+			client := &http.Client{
+				Timeout:       2 * time.Second,
+				Transport:     newSafeTransport(resolver, false),
+				CheckRedirect: safeCheckRedirect,
+			}
+			cfg := CheckerConfig{
+				Method: "GET",
+				URL:    "http://rebind.example.test:" + port + "/probe",
+			}
+			ok, reqErr := doCheckerRequest(context.Background(), cfg, client)
+			if ok || reqErr == nil {
+				t.Fatalf("expected DNS rebinding to %s to be blocked, got ok=%v err=%v", rawIP, ok, reqErr)
+			}
+		})
+	}
+	if hits.Load() != 0 {
+		t.Fatalf("expected 0 requests to loopback sink, got %d", hits.Load())
+	}
+}
+
+func TestSafeCheckRedirect_BlocksLoopbackAndInvalidTargets(t *testing.T) {
+	var sinkHits atomic.Int32
+	sink := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		sinkHits.Add(1)
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer sink.Close()
+
+	redirector := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, sink.URL+"/secret", http.StatusFound)
+	}))
+	defer redirector.Close()
+
+	// Use redirector's transport so the initial hop reaches the test server,
+	// while safeCheckRedirect validates the redirect target.
+	client := &http.Client{
+		Timeout:       2 * time.Second,
+		Transport:     redirector.Client().Transport,
+		CheckRedirect: safeCheckRedirect,
+	}
+
+	ok, err := doCheckerRequest(context.Background(), CheckerConfig{Method: "GET", URL: redirector.URL}, client)
+	if ok || err == nil {
+		t.Fatalf("expected redirect to loopback to be blocked, got ok=%v err=%v", ok, err)
+	}
+	if !strings.Contains(err.Error(), "blocked redirect") {
+		t.Errorf("error = %q, want mention of blocked redirect", err.Error())
+	}
+	if sinkHits.Load() != 0 {
+		t.Fatalf("expected 0 requests to loopback sink, got %d", sinkHits.Load())
+	}
+}
+
+func TestDoBarkRequest_BlocksLoopbackAndRedirects(t *testing.T) {
+	var sinkHits atomic.Int32
+	sink := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		sinkHits.Add(1)
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer sink.Close()
+
+	barkURL := buildBarkURL(sink.URL, "canary-token", "test-msg")
+	err := doBarkRequest(context.Background(), barkURL, buildBarkClient(2*time.Second))
+	if err == nil {
+		t.Fatal("expected Bark request to loopback to be blocked")
+	}
+	if sinkHits.Load() != 0 {
+		t.Fatalf("expected 0 requests to Bark loopback sink, got %d", sinkHits.Load())
+	}
+}
+
+func TestBuildCheckerClient_BlocksLoopbackProxyUnlessAllowed(t *testing.T) {
+	var proxyHits atomic.Int32
+	sink := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		proxyHits.Add(1)
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer sink.Close()
+
+	proxyAddr := strings.TrimPrefix(sink.URL, "http://")
+	client := buildCheckerClient(2*time.Second, proxyAddr, false)
+	ok, err := doCheckerRequest(context.Background(), CheckerConfig{
+		Method: "GET",
+		URL:    "http://example.com",
+	}, client)
+	if ok || err == nil {
+		t.Fatalf("expected loopback SOCKS5 proxy to be blocked, got ok=%v err=%v", ok, err)
+	}
+	if proxyHits.Load() != 0 {
+		t.Fatalf("expected 0 connections to loopback proxy, got %d", proxyHits.Load())
+	}
+}
+
+type countingReadCloser struct {
+	r         io.Reader
+	bytesRead int
+}
+
+func (c *countingReadCloser) Read(p []byte) (int, error) {
+	n, err := c.r.Read(p)
+	c.bytesRead += n
+	return n, err
+}
+
+func (c *countingReadCloser) Close() error { return nil }
+
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripFunc) RoundTrip(req *http.Request) (*http.Response, error) { return f(req) }
+
+func TestResponseBodyDrainIsBounded(t *testing.T) {
+	oversized := bytes.Repeat([]byte("A"), maxResponseDrainBytes*4)
+
+	t.Run("checker", func(t *testing.T) {
+		body := &countingReadCloser{r: bytes.NewReader(oversized)}
+		client := &http.Client{
+			Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+				return &http.Response{
+					StatusCode: http.StatusOK,
+					Body:       body,
+					Header:     make(http.Header),
+				}, nil
+			}),
+		}
+		ok, err := doCheckerRequest(context.Background(), CheckerConfig{
+			Method: "GET",
+			URL:    "http://example.com",
+		}, client)
+		if !ok || err != nil {
+			t.Fatalf("doCheckerRequest: ok=%v err=%v", ok, err)
+		}
+		if body.bytesRead > maxResponseDrainBytes {
+			t.Fatalf("drained %d bytes, want <= %d", body.bytesRead, maxResponseDrainBytes)
+		}
+	})
+
+	t.Run("bark", func(t *testing.T) {
+		body := &countingReadCloser{r: bytes.NewReader(oversized)}
+		client := &http.Client{
+			Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+				return &http.Response{
+					StatusCode: http.StatusOK,
+					Body:       body,
+					Header:     make(http.Header),
+				}, nil
+			}),
+		}
+		err := doBarkRequest(context.Background(), "https://api.day.app/tok/msg", client)
+		if err != nil {
+			t.Fatalf("doBarkRequest: %v", err)
+		}
+		if body.bytesRead > maxResponseDrainBytes {
+			t.Fatalf("drained %d bytes, want <= %d", body.bytesRead, maxResponseDrainBytes)
+		}
+	})
 }

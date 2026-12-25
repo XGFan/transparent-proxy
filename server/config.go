@@ -4,11 +4,15 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"net"
+	"net/netip"
 	"net/url"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
+	"unicode"
 
 	"gopkg.in/yaml.v3"
 )
@@ -53,7 +57,11 @@ type CheckerConfig struct {
 	FailureThreshold int    `yaml:"failure_threshold,omitempty" json:"failure_threshold"`
 	OnFailure        string `yaml:"on_failure,omitempty" json:"on_failure"`
 	Proxy            string `yaml:"proxy,omitempty" json:"proxy,omitempty"`
-	BarkToken        string `yaml:"bark_token,omitempty" json:"bark_token,omitempty"`
+	// AllowLocalProxy permits a loopback checker.proxy (e.g. 127.0.0.1:1080).
+	// Static config only (json:"-") so unauthenticated API callers cannot point
+	// checker.proxy at loopback services.
+	AllowLocalProxy bool   `yaml:"allow_local_proxy,omitempty" json:"-"`
+	BarkToken       string `yaml:"bark_token,omitempty" json:"bark_token,omitempty"`
 	// BarkServer is the Bark server notifications are pushed to. Empty means
 	// the official https://api.day.app — applyDefaults/BuildDefaultConfig
 	// both fill it in so upgrading an existing config.yaml that doesn't
@@ -251,20 +259,153 @@ func (c *CheckerConfig) validate() error {
 	if c.FailureThreshold < 1 {
 		return fmt.Errorf("checker.failure_threshold must be at least 1")
 	}
-	if !c.Enabled {
-		return nil
+	if c.Host != "" {
+		if err := validateHostHeader(c.Host); err != nil {
+			return fmt.Errorf("checker.host: %w", err)
+		}
 	}
-	parsedURL, err := url.Parse(c.URL)
-	if err != nil || parsedURL.Scheme == "" {
-		return fmt.Errorf("checker.url must be a valid absolute URL")
+	if c.Proxy != "" {
+		if err := validateProxyAddr(c.Proxy, c.AllowLocalProxy); err != nil {
+			return fmt.Errorf("checker.proxy: %w", err)
+		}
 	}
-	if parsedURL.Scheme != "http" && parsedURL.Scheme != "https" {
-		return fmt.Errorf("checker.url scheme must be http or https")
+	if c.BarkServer != "" {
+		if err := validateHTTPURL(c.BarkServer, "checker.bark_server", false); err != nil {
+			return err
+		}
 	}
-	if parsedURL.Host == "" {
-		return fmt.Errorf("checker.url must include a host")
+	if c.Enabled || c.URL != "" {
+		if err := validateHTTPURL(c.URL, "checker.url", true); err != nil {
+			return err
+		}
 	}
 	return nil
+}
+
+func validateHTTPURL(rawURL, field string, allowQueryOrFragment bool) error {
+	if rawURL == "" || rawURL != strings.TrimSpace(rawURL) {
+		return fmt.Errorf("%s must be a valid absolute URL without surrounding whitespace", field)
+	}
+	for _, r := range rawURL {
+		if r < 0x20 || r == 0x7f || unicode.IsControl(r) || unicode.IsSpace(r) {
+			return fmt.Errorf("%s must not contain whitespace or control characters", field)
+		}
+	}
+	parsedURL, err := url.Parse(rawURL)
+	if err != nil || parsedURL.Scheme == "" {
+		return fmt.Errorf("%s must be a valid absolute URL", field)
+	}
+	if parsedURL.Scheme != "http" && parsedURL.Scheme != "https" {
+		return fmt.Errorf("%s scheme must be http or https", field)
+	}
+	if parsedURL.User != nil {
+		return fmt.Errorf("%s must not include userinfo", field)
+	}
+	if parsedURL.Host == "" {
+		return fmt.Errorf("%s must include a host", field)
+	}
+	if !allowQueryOrFragment && (parsedURL.RawQuery != "" || parsedURL.Fragment != "") {
+		return fmt.Errorf("%s must not include query or fragment", field)
+	}
+	if port := parsedURL.Port(); port != "" {
+		if err := validatePort(port); err != nil {
+			return fmt.Errorf("%s: %w", field, err)
+		}
+	}
+	if err := validateTargetHost(parsedURL.Hostname(), false); err != nil {
+		return fmt.Errorf("%s: %w", field, err)
+	}
+	return nil
+}
+
+func validateProxyAddr(raw string, allowLoopback bool) error {
+	if raw != strings.TrimSpace(raw) {
+		return fmt.Errorf("proxy address must not contain surrounding whitespace")
+	}
+	for _, r := range raw {
+		if r < 0x20 || r == 0x7f || unicode.IsControl(r) || unicode.IsSpace(r) {
+			return fmt.Errorf("proxy address must not contain whitespace or control characters")
+		}
+	}
+	host, port, err := net.SplitHostPort(raw)
+	if err != nil {
+		return fmt.Errorf("must be valid host:port syntax")
+	}
+	if err := validatePort(port); err != nil {
+		return err
+	}
+	return validateTargetHost(host, allowLoopback)
+}
+
+func validateHostHeader(host string) error {
+	for _, r := range host {
+		if r < 0x20 || r == 0x7f || unicode.IsControl(r) || unicode.IsSpace(r) {
+			return fmt.Errorf("must not contain whitespace or control characters")
+		}
+	}
+	return nil
+}
+
+func validatePort(port string) error {
+	if port == "" {
+		return fmt.Errorf("port must not be empty")
+	}
+	for i := 0; i < len(port); i++ {
+		if port[i] < '0' || port[i] > '9' {
+			return fmt.Errorf("invalid port %q", port)
+		}
+	}
+	n, err := strconv.Atoi(port)
+	if err != nil || n < 1 || n > 65535 {
+		return fmt.Errorf("port must be 1-65535")
+	}
+	return nil
+}
+
+func validateTargetHost(host string, allowLoopback bool) error {
+	if host == "" {
+		return fmt.Errorf("host must not be empty")
+	}
+	for _, r := range host {
+		if r < 0x20 || r == 0x7f || unicode.IsControl(r) || unicode.IsSpace(r) {
+			return fmt.Errorf("host must not contain whitespace or control characters")
+		}
+	}
+	if isLocalhostName(host) {
+		if allowLoopback {
+			return nil
+		}
+		return fmt.Errorf("host %q is not allowed", host)
+	}
+	if addr, err := netip.ParseAddr(host); err == nil {
+		if isBlockedIP(addr, allowLoopback) {
+			return fmt.Errorf("target IP %q is not allowed", host)
+		}
+	}
+	return nil
+}
+
+func isLocalhostName(host string) bool {
+	h := strings.ToLower(strings.TrimSuffix(host, "."))
+	return h == "localhost" || strings.HasSuffix(h, ".localhost")
+}
+
+func isBlockedIP(addr netip.Addr, allowLoopback bool) bool {
+	if !addr.IsValid() || addr.Zone() != "" {
+		return true
+	}
+	addr = addr.Unmap()
+	if addr.IsLoopback() {
+		return !allowLoopback
+	}
+	if addr.IsLinkLocalUnicast() ||
+		addr.IsLinkLocalMulticast() ||
+		addr.IsInterfaceLocalMulticast() ||
+		addr.IsMulticast() ||
+		addr.IsUnspecified() {
+		return true
+	}
+	return false
 }
 
 const maxInterfaceNameLen = 15 // Linux IFNAMSIZ (16) minus trailing NUL

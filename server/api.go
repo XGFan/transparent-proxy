@@ -159,10 +159,16 @@ func handleConfigUpdate(c *gin.Context, app *App) {
 
 	// Merge editable fields into current config, preserving nft section
 	config := *app.Config()
+	prevChecker := config.Checker
 	config.Listen = req.Listen
 	config.Proxy = req.Proxy
 	config.Checker = req.Checker
 	config.ChnRoute = req.ChnRoute
+	// AllowLocalProxy is static-only; unauthenticated API requests cannot
+	// point checker.proxy to a new loopback target.
+	if config.ApiKey != "" || strings.TrimSpace(req.Checker.Proxy) == strings.TrimSpace(prevChecker.Proxy) {
+		config.Checker.AllowLocalProxy = prevChecker.AllowLocalProxy
+	}
 
 	config.applyDefaults()
 	if err := config.validate(); err != nil {
@@ -218,6 +224,7 @@ func handleCheckerUpdate(c *gin.Context, app *App) {
 	}
 
 	config := *app.Config()
+	prevChecker := config.Checker
 	config.Checker = CheckerConfig{
 		Enabled:          req.Enabled,
 		Method:           strings.ToUpper(strings.TrimSpace(req.Method)),
@@ -226,7 +233,11 @@ func handleCheckerUpdate(c *gin.Context, app *App) {
 		Timeout:          strings.TrimSpace(req.Timeout),
 		Interval:         strings.TrimSpace(req.Interval),
 		FailureThreshold: req.FailureThreshold,
-		OnFailure:        app.Config().Checker.OnFailure, // preserve existing on_failure
+		OnFailure:        prevChecker.OnFailure, // preserve existing on_failure
+		Proxy:            prevChecker.Proxy,
+		AllowLocalProxy:  prevChecker.AllowLocalProxy,
+		BarkToken:        prevChecker.BarkToken,
+		BarkServer:       prevChecker.BarkServer,
 	}
 	config.applyDefaults()
 	if err := config.validate(); err != nil {

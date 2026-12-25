@@ -343,6 +343,110 @@ func TestSaveConfig_PreservesExistingFileMode(t *testing.T) {
 	}
 }
 
+func TestValidate_CheckerSSRFValidation(t *testing.T) {
+	rejectCases := []struct {
+		name   string
+		modify func(*AppConfig)
+		errSub string
+	}{
+		// checker.url blocked targets
+		{"url_ipv4_loopback", func(c *AppConfig) { c.Checker.URL = "http://127.0.0.1:8080/probe" }, "checker.url"},
+		{"url_ipv4_loopback_alt", func(c *AppConfig) { c.Checker.URL = "http://127.0.0.2/probe" }, "checker.url"},
+		{"url_ipv6_loopback", func(c *AppConfig) { c.Checker.URL = "http://[::1]:8080/probe" }, "checker.url"},
+		{"url_ipv4_mapped_loopback", func(c *AppConfig) { c.Checker.URL = "http://[::ffff:127.0.0.1]/probe" }, "checker.url"},
+		{"url_localhost", func(c *AppConfig) { c.Checker.URL = "http://localhost:8080/probe" }, "checker.url"},
+		{"url_sub_localhost", func(c *AppConfig) { c.Checker.URL = "http://foo.localhost/probe" }, "checker.url"},
+		{"url_localhost_dot", func(c *AppConfig) { c.Checker.URL = "http://LOCALHOST./probe" }, "checker.url"},
+		{"url_link_local_v4", func(c *AppConfig) { c.Checker.URL = "http://169.254.169.254/latest/meta-data/" }, "checker.url"},
+		{"url_link_local_v6", func(c *AppConfig) { c.Checker.URL = "http://[fe80::1]/probe" }, "checker.url"},
+		{"url_unspecified_v4", func(c *AppConfig) { c.Checker.URL = "http://0.0.0.0/probe" }, "checker.url"},
+		{"url_unspecified_v6", func(c *AppConfig) { c.Checker.URL = "http://[::]/probe" }, "checker.url"},
+		{"url_multicast_v4", func(c *AppConfig) { c.Checker.URL = "http://224.0.0.1/probe" }, "checker.url"},
+		{"url_multicast_v6", func(c *AppConfig) { c.Checker.URL = "http://[ff02::1]/probe" }, "checker.url"},
+		{"url_userinfo", func(c *AppConfig) { c.Checker.URL = "http://user:pass@example.com/probe" }, "checker.url"},
+		{"url_disabled_still_validated", func(c *AppConfig) {
+			c.Checker.Enabled = false
+			c.Checker.URL = "http://127.0.0.1/probe"
+		}, "checker.url"},
+
+		// checker.bark_server blocked targets
+		{"bark_bad_scheme", func(c *AppConfig) { c.Checker.BarkServer = "ftp://bark.example.com" }, "checker.bark_server"},
+		{"bark_userinfo", func(c *AppConfig) { c.Checker.BarkServer = "https://user@bark.example.com" }, "checker.bark_server"},
+		{"bark_loopback", func(c *AppConfig) { c.Checker.BarkServer = "http://127.0.0.1:8080/bark" }, "checker.bark_server"},
+		{"bark_ipv6_loopback", func(c *AppConfig) { c.Checker.BarkServer = "http://[::1]:8080/bark" }, "checker.bark_server"},
+		{"bark_localhost", func(c *AppConfig) { c.Checker.BarkServer = "http://localhost:8080" }, "checker.bark_server"},
+		{"bark_link_local", func(c *AppConfig) { c.Checker.BarkServer = "http://169.254.169.254/bark" }, "checker.bark_server"},
+		{"bark_unspecified", func(c *AppConfig) { c.Checker.BarkServer = "http://0.0.0.0/bark" }, "checker.bark_server"},
+		{"bark_multicast", func(c *AppConfig) { c.Checker.BarkServer = "http://224.0.0.1/bark" }, "checker.bark_server"},
+		{"bark_query", func(c *AppConfig) { c.Checker.BarkServer = "https://api.day.app?foo=1" }, "checker.bark_server"},
+		{"bark_fragment", func(c *AppConfig) { c.Checker.BarkServer = "https://api.day.app#frag" }, "checker.bark_server"},
+
+		// checker.proxy invalid syntax and blocked targets
+		{"proxy_missing_port", func(c *AppConfig) { c.Checker.Proxy = "proxy.example.com" }, "checker.proxy"},
+		{"proxy_bad_port", func(c *AppConfig) { c.Checker.Proxy = "proxy.example.com:99999" }, "checker.proxy"},
+		{"proxy_zero_port", func(c *AppConfig) { c.Checker.Proxy = "proxy.example.com:0" }, "checker.proxy"},
+		{"proxy_scheme", func(c *AppConfig) { c.Checker.Proxy = "socks5://192.168.1.2:1080" }, "checker.proxy"},
+		{"proxy_loopback_default_rejected", func(c *AppConfig) { c.Checker.Proxy = "127.0.0.1:1080" }, "checker.proxy"},
+		{"proxy_localhost_default_rejected", func(c *AppConfig) { c.Checker.Proxy = "localhost:1080" }, "checker.proxy"},
+		{"proxy_ipv6_loopback_default_rejected", func(c *AppConfig) { c.Checker.Proxy = "[::1]:1080" }, "checker.proxy"},
+		{"proxy_link_local_rejected_even_with_allow_local", func(c *AppConfig) {
+			c.Checker.AllowLocalProxy = true
+			c.Checker.Proxy = "169.254.169.254:1080"
+		}, "checker.proxy"},
+		{"proxy_unspecified_rejected", func(c *AppConfig) { c.Checker.Proxy = "0.0.0.0:1080" }, "checker.proxy"},
+		{"proxy_multicast_rejected", func(c *AppConfig) { c.Checker.Proxy = "224.0.0.1:1080" }, "checker.proxy"},
+
+		// checker.host invalid characters
+		{"host_space", func(c *AppConfig) { c.Checker.Host = "example.com evil.com" }, "checker.host"},
+		{"host_crlf", func(c *AppConfig) { c.Checker.Host = "example.com\r\nX-Injected: 1" }, "checker.host"},
+		{"host_tab", func(c *AppConfig) { c.Checker.Host = "example.com\tfoo" }, "checker.host"},
+		{"host_nul", func(c *AppConfig) { c.Checker.Host = "example.com\x00" }, "checker.host"},
+	}
+
+	for _, tt := range rejectCases {
+		t.Run("reject_"+tt.name, func(t *testing.T) {
+			c := BuildDefaultConfig()
+			tt.modify(c)
+			raw := mustMarshal(t, c)
+			_, err := ParseConfig(raw)
+			if err == nil {
+				t.Fatalf("expected validation error containing %q", tt.errSub)
+			}
+			if !strings.Contains(err.Error(), tt.errSub) {
+				t.Errorf("error = %q, want substring %q", err.Error(), tt.errSub)
+			}
+		})
+	}
+
+	acceptCases := []struct {
+		name   string
+		modify func(*AppConfig)
+	}{
+		{"default_google_and_bark", func(c *AppConfig) {}},
+		{"valid_domain_with_port_and_host", func(c *AppConfig) {
+			c.Checker.URL = "https://www.google.com:443/generate_204?v=1"
+			c.Checker.Host = "www.google.com"
+			c.Checker.BarkServer = "https://bark.internal.example:8443/push"
+			c.Checker.Proxy = "192.168.1.2:1080"
+		}},
+		{"static_allow_local_proxy", func(c *AppConfig) {
+			c.Checker.AllowLocalProxy = true
+			c.Checker.Proxy = "127.0.0.1:1080"
+		}},
+	}
+
+	for _, tt := range acceptCases {
+		t.Run("accept_"+tt.name, func(t *testing.T) {
+			c := BuildDefaultConfig()
+			tt.modify(c)
+			raw := mustMarshal(t, c)
+			if _, err := ParseConfig(raw); err != nil {
+				t.Fatalf("expected valid config, got error: %v", err)
+			}
+		})
+	}
+}
+
 func mustMarshal(t *testing.T, v any) []byte {
 	t.Helper()
 	raw, err := yaml.Marshal(v)
