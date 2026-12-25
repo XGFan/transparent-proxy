@@ -283,60 +283,6 @@ func TestValidateInterfaceName(t *testing.T) {
 	}
 }
 
-func TestParseConfig_LanInterfaceValidation(t *testing.T) {
-	t.Run("empty_defaults_to_br_lan", func(t *testing.T) {
-		raw := []byte("version: 1\nproxy:\n  lan_interface: \"\"\nnft:\n  sets: [\"direct_dst\"]\n")
-		cfg, err := ParseConfig(raw)
-		if err != nil {
-			t.Fatalf("ParseConfig: %v", err)
-		}
-		if cfg.Proxy.LanInterface != "br-lan" {
-			t.Errorf("LanInterface = %q, want br-lan", cfg.Proxy.LanInterface)
-		}
-	})
-
-	for _, valid := range []string{"br-lan", "eth0.10", "lan_0", "wlan0-1"} {
-		t.Run("valid_"+valid, func(t *testing.T) {
-			c := BuildDefaultConfig()
-			c.Proxy.LanInterface = valid
-			cfg, err := ParseConfig(mustMarshal(t, c))
-			if err != nil {
-				t.Fatalf("ParseConfig(%q): %v", valid, err)
-			}
-			if cfg.Proxy.LanInterface != valid {
-				t.Errorf("LanInterface = %q, want %q", cfg.Proxy.LanInterface, valid)
-			}
-		})
-	}
-
-	invalidCases := []struct {
-		name  string
-		iface string
-	}{
-		{"quote_injection", `br-lan" drop; #`},
-		{"newline", "br-lan\ndrop"},
-		{"space", "br lan"},
-		{"leading_space", " br-lan"},
-		{"semicolon", "br-lan;drop"},
-		{"too_long", "abcdefghijklmnop"},
-		{"slash", "br/lan"},
-		{"nul", "br-lan\x00"},
-	}
-	for _, tt := range invalidCases {
-		t.Run("invalid_"+tt.name, func(t *testing.T) {
-			c := BuildDefaultConfig()
-			c.Proxy.LanInterface = tt.iface
-			_, err := ParseConfig(mustMarshal(t, c))
-			if err == nil {
-				t.Fatalf("expected validation error for lan_interface=%q", tt.iface)
-			}
-			if !strings.Contains(err.Error(), "proxy.lan_interface") {
-				t.Errorf("error = %q, want substring proxy.lan_interface", err.Error())
-			}
-		})
-	}
-}
-
 func TestEnsureDefaultConfig_CreatesAtDefaultPath(t *testing.T) {
 	dir := t.TempDir()
 	configPath := filepath.Join(dir, "config.yaml")

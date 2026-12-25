@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -161,9 +162,10 @@ func TestChecker_OnFailureKeep_DoesNotDisable(t *testing.T) {
 }
 
 func TestChecker_ReenablesOnRecovery(t *testing.T) {
-	failing := true
+	var failing atomic.Bool
+	failing.Store(true)
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if failing {
+		if failing.Load() {
 			w.WriteHeader(http.StatusInternalServerError)
 		} else {
 			w.WriteHeader(http.StatusOK)
@@ -197,7 +199,7 @@ func TestChecker_ReenablesOnRecovery(t *testing.T) {
 	}
 
 	// Switch to success
-	failing = false
+	failing.Store(false)
 
 	// Wait for recovery (proxy re-enabled)
 	deadline = time.After(3 * time.Second)
