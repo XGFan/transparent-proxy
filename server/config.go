@@ -211,6 +211,9 @@ func (c *AppConfig) validate() error {
 			return fmt.Errorf("nft.sets: %w", err)
 		}
 	}
+	if err := validateInterfaceName(c.Proxy.LanInterface); err != nil {
+		return fmt.Errorf("proxy.lan_interface: %w", err)
+	}
 	if c.Proxy.DefaultPort < 1 || c.Proxy.DefaultPort > 65535 {
 		return fmt.Errorf("proxy.default_port must be 1-65535")
 	}
@@ -260,6 +263,25 @@ func (c *CheckerConfig) validate() error {
 	}
 	if parsedURL.Host == "" {
 		return fmt.Errorf("checker.url must include a host")
+	}
+	return nil
+}
+
+const maxInterfaceNameLen = 15 // Linux IFNAMSIZ (16) minus trailing NUL
+
+func validateInterfaceName(name string) error {
+	if len(name) == 0 || len(name) > maxInterfaceNameLen {
+		return fmt.Errorf("interface name %q must be 1-%d characters", name, maxInterfaceNameLen)
+	}
+	if name == "." || name == ".." {
+		return fmt.Errorf("interface name %q is not allowed", name)
+	}
+	for i := 0; i < len(name); i++ {
+		c := name[i]
+		isAlphaNum := (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')
+		if !isAlphaNum && c != '.' && c != '_' && c != '-' {
+			return fmt.Errorf("interface name %q contains invalid characters", name)
+		}
 	}
 	return nil
 }

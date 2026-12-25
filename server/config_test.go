@@ -242,6 +242,47 @@ func TestValidateSetName(t *testing.T) {
 	}
 }
 
+func TestValidateInterfaceName(t *testing.T) {
+	tests := []struct {
+		name    string
+		input   string
+		wantErr bool
+	}{
+		{"br_lan", "br-lan", false},
+		{"eth0", "eth0", false},
+		{"vlan", "eth0.10", false},
+		{"vlan_three_digits", "eth0.100", false},
+		{"underscore", "lan_0", false},
+		{"wlan_dash", "wlan0-1", false},
+		{"max_length_15", "abcdefghijklmno", false},
+		{"empty", "", true},
+		{"too_long_16", "abcdefghijklmnop", true},
+		{"double_quote", `br-lan" accept`, true},
+		{"single_quote", "br-lan'", true},
+		{"newline", "br-lan\naccept", true},
+		{"carriage_return", "br-lan\raccept", true},
+		{"space", "br lan", true},
+		{"leading_space", " br-lan", true},
+		{"trailing_space", "br-lan ", true},
+		{"semicolon", "br-lan;drop", true},
+		{"braces", "br-lan{0}", true},
+		{"slash", "br/lan", true},
+		{"backslash", `br\lan`, true},
+		{"nul_byte", "br-lan\x00", true},
+		{"non_ascii", "br-lán", true},
+		{"dot", ".", true},
+		{"dotdot", "..", true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			err := validateInterfaceName(tt.input)
+			if (err != nil) != tt.wantErr {
+				t.Errorf("validateInterfaceName(%q) err = %v, wantErr %v", tt.input, err, tt.wantErr)
+			}
+		})
+	}
+}
+
 func TestEnsureDefaultConfig_CreatesAtDefaultPath(t *testing.T) {
 	dir := t.TempDir()
 	configPath := filepath.Join(dir, "config.yaml")

@@ -502,3 +502,89 @@ func TestAPI_RefreshRoute_FetcherError(t *testing.T) {
 		t.Errorf("message = %q, want mention of refresh route failed", resp.Message)
 	}
 }
+
+func TestAPI_PutConfig_LanInterfaceValidation(t *testing.T) {
+	makePayload := func(t *testing.T, app *App, lanInterface string) string {
+		t.Helper()
+		cfg := app.Config()
+		payload := editableConfig{
+			Listen:   cfg.Listen,
+			Proxy:    cfg.Proxy,
+			Checker:  cfg.Checker,
+			ChnRoute: cfg.ChnRoute,
+		}
+		payload.Proxy.LanInterface = lanInterface
+		raw, err := json.Marshal(payload)
+		if err != nil {
+			t.Fatalf("json.Marshal: %v", err)
+		}
+		return string(raw)
+	}
+
+	t.Run("valid_interface_accepted", func(t *testing.T) {
+		app := testApp(t)
+		router := testRouter(app)
+
+		w := doRequest(router, "PUT", "/api/config", makePayload(t, app, "eth0.10"))
+		if w.Code != http.StatusOK {
+			t.Fatalf("status code = %d, want 200\nbody: %s", w.Code, w.Body.String())
+		}
+		if got := app.Config().Proxy.LanInterface; got != "eth0.10" {
+			t.Errorf("LanInterface = %q, want eth0.10", got)
+		}
+	})
+
+	t.Run("empty_interface_defaults_to_br_lan", func(t *testing.T) {
+		app := testApp(t)
+		router := testRouter(app)
+
+		w := doRequest(router, "PUT", "/api/config", makePayload(t, app, ""))
+		if w.Code != http.StatusOK {
+			t.Fatalf("status code = %d, want 200\nbody: %s", w.Code, w.Body.String())
+		}
+		if got := app.Config().Proxy.LanInterface; got != "br-lan" {
+			t.Errorf("LanInterface = %q, want br-lan", got)
+		}
+	})
+
+	invalidCases := []struct {
+		name  string
+		iface string
+	}{
+		{"quote_injection", `br-lan" accept; #`},
+		{"newline", "br-lan\naccept"},
+		{"space", "br lan"},
+		{"semicolon", "br-lan;drop"},
+		{"too_long", "abcdefghijklmnop"},
+		{"slash", "br/lan"},
+	}
+	for _, tt := range invalidCases {
+		t.Run("rejects_"+tt.name, func(t *testing.T) {
+			app := testApp(t)
+			router := testRouter(app)
+			beforeRaw, err := os.ReadFile(app.configPath)
+			if err != nil {
+				t.Fatalf("ReadFile before: %v", err)
+			}
+
+			w := doRequest(router, "PUT", "/api/config", makePayload(t, app, tt.iface))
+			if w.Code != http.StatusBadRequest {
+				t.Fatalf("status code = %d, want 400\nbody: %s", w.Code, w.Body.String())
+			}
+			resp := parseResponse(t, w)
+			if resp.Code != "invalid_request" {
+				t.Errorf("code = %q, want invalid_request", resp.Code)
+			}
+			if app.Config().Proxy.LanInterface != "br-lan" {
+				t.Errorf("LanInterface mutated to %q, want br-lan", app.Config().Proxy.LanInterface)
+			}
+			afterRaw, err := os.ReadFile(app.configPath)
+			if err != nil {
+				t.Fatalf("ReadFile after: %v", err)
+			}
+			if string(afterRaw) != string(beforeRaw) {
+				t.Error("config.yaml was modified despite validation error")
+			}
+		})
+	}
+}
