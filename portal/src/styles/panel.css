@@ -154,11 +154,15 @@
 }
 
 /* 键盘焦点圈：所有可交互控件保持可见焦点。 */
+.pico a:focus-visible,
+.pico summary:focus-visible,
 .pico button:focus-visible,
 .pico input:focus-visible,
-.pico select:focus-visible {
+.pico select:focus-visible,
+.pico textarea:focus-visible,
+.pico [tabindex]:not([tabindex="-1"]):focus-visible {
   outline: 2px solid var(--joy-focus);
-  outline-offset: 1px;
+  outline-offset: 2px;
 }
 
 .pico h1,
