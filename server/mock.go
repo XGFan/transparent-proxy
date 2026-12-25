@@ -11,7 +11,7 @@ import (
 
 // MemoryNft is an in-memory mock of NftExecutor for DEV_MODE and tests.
 type MemoryNft struct {
-	mu           sync.Mutex
+	mu           sync.RWMutex
 	sets         map[string]*memorySet
 	proxyEnabled bool
 
@@ -33,29 +33,44 @@ func NewMemoryNft() *MemoryNft {
 }
 
 func (m *MemoryNft) Run(args ...string) ([]byte, error) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-
 	if len(args) == 0 {
 		return nil, errors.New("no arguments")
 	}
 
 	cmd := strings.Join(args, " ")
 
+	// Read-only commands acquire a shared read lock so concurrent reads run in parallel.
 	// nft -j list sets inet fw4
 	if cmd == "-j list sets inet fw4" {
+		m.mu.RLock()
+		defer m.mu.RUnlock()
 		return m.jsonListSets(), nil
 	}
 
 	// nft -j list set inet fw4 <name>
 	if len(args) >= 6 && args[0] == "-j" && args[1] == "list" && args[2] == "set" {
+		m.mu.RLock()
+		defer m.mu.RUnlock()
 		return m.jsonListSet(args[5])
 	}
 
 	// nft list set inet fw4 <name>
 	if len(args) >= 5 && args[0] == "list" && args[1] == "set" {
+		m.mu.RLock()
+		defer m.mu.RUnlock()
 		return m.textListSet(args[4])
 	}
+
+	// nft list chain inet fw4 mangle_prerouting / mangle_output
+	if len(args) >= 5 && args[0] == "list" && args[1] == "chain" {
+		m.mu.RLock()
+		defer m.mu.RUnlock()
+		return m.listChain(args[4])
+	}
+
+	// Mutating commands acquire the exclusive write lock.
+	m.mu.Lock()
+	defer m.mu.Unlock()
 
 	// nft add set inet fw4 <name> { type <type> ; ... }
 	if len(args) >= 5 && args[0] == "add" && args[1] == "set" {
@@ -70,11 +85,6 @@ func (m *MemoryNft) Run(args ...string) ([]byte, error) {
 	// nft delete element inet fw4 <name> {<data>}
 	if len(args) >= 6 && args[0] == "delete" && args[1] == "element" {
 		return nil, m.deleteElement(args[4], args[5])
-	}
-
-	// nft list chain inet fw4 mangle_prerouting / mangle_output
-	if len(args) >= 5 && args[0] == "list" && args[1] == "chain" {
-		return m.listChain(args[4])
 	}
 
 	// nft flush chain inet fw4 <chain>
@@ -284,7 +294,7 @@ func (m *MemoryNft) listChain(chain string) ([]byte, error) {
 
 // MemoryFileStore is an in-memory mock of FileStore for DEV_MODE and tests.
 type MemoryFileStore struct {
-	mu    sync.Mutex
+	mu    sync.RWMutex
 	files map[string][]byte
 }
 
@@ -300,8 +310,8 @@ func (m *MemoryFileStore) WriteFile(path string, data []byte, _ os.FileMode) err
 }
 
 func (m *MemoryFileStore) ReadFile(path string) ([]byte, error) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
+	m.mu.RLock()
+	defer m.mu.RUnlock()
 	data, ok := m.files[path]
 	if !ok {
 		return nil, &os.PathError{Op: "read", Path: path, Err: os.ErrNotExist}
@@ -321,8 +331,8 @@ func (m *MemoryFileStore) RemoveFile(path string) error {
 
 // GetFile returns the content of a stored file (for test assertions).
 func (m *MemoryFileStore) GetFile(path string) ([]byte, bool) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
+	m.mu.RLock()
+	defer m.mu.RUnlock()
 	data, ok := m.files[path]
 	return data, ok
 }
