@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'preact/hooks';
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { EditableConfig, StatusData, errorText } from '../lib/api/client';
 import { useApi } from '../lib/api/context';
 import { checkerBadge } from './status';
@@ -17,6 +17,28 @@ export function SettingsCard({ checkerStatus }: Props) {
   const [saving, setSaving] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [message, setMessage] = useState<FeedbackMessage | null>(null);
+  const editBtnRef = useRef<HTMLButtonElement | null>(null);
+  const cancelBtnRef = useRef<HTMLButtonElement | null>(null);
+  const firstInputRef = useRef<HTMLInputElement | null>(null);
+  const focusIntent = useRef<'enter' | 'exit' | null>(null);
+  const healthHeadingId = useId();
+  const healthEnableId = useId();
+
+  useLayoutEffect(() => {
+    const intent = focusIntent.current;
+    if (!intent) return;
+    if (editing && intent === 'enter') {
+      focusIntent.current = null;
+      if (firstInputRef.current && !firstInputRef.current.disabled) {
+        firstInputRef.current.focus();
+      } else {
+        cancelBtnRef.current?.focus();
+      }
+    } else if (!editing && intent === 'exit') {
+      focusIntent.current = null;
+      editBtnRef.current?.focus();
+    }
+  }, [editing]);
 
   const fetchConfig = useCallback(async () => {
     try {
@@ -30,6 +52,12 @@ export function SettingsCard({ checkerStatus }: Props) {
 
   useEffect(() => { fetchConfig(); }, [fetchConfig]);
 
+  const handleStartEdit = useCallback(() => {
+    focusIntent.current = 'enter';
+    setEditing(true);
+    setMessage(null);
+  }, []);
+
   const handleSave = useCallback(async () => {
     if (!draft) return;
     setSaving(true);
@@ -38,6 +66,7 @@ export function SettingsCard({ checkerStatus }: Props) {
       const saved = await api.updateConfig(draft);
       setConfig(saved);
       setDraft(saved);
+      focusIntent.current = 'exit';
       setEditing(false);
       setMessage({ text: '配置已保存（部分更改需重启生效）', type: 'success' });
     } catch (err) {
@@ -49,6 +78,7 @@ export function SettingsCard({ checkerStatus }: Props) {
 
   const handleCancel = useCallback(() => {
     setDraft(config);
+    focusIntent.current = 'exit';
     setEditing(false);
     setMessage(null);
   }, [config]);
@@ -81,13 +111,13 @@ export function SettingsCard({ checkerStatus }: Props) {
         <span className="section-actions">
           {editing ? (
             <>
-              <button type="button" className="secondary outline" onClick={handleCancel}>取消</button>
+              <button ref={cancelBtnRef} type="button" className="secondary outline" onClick={handleCancel}>取消</button>
               <button type="button" onClick={handleSave} disabled={saving} aria-busy={saving}>
                 {saving ? '保存中...' : '保存'}
               </button>
             </>
           ) : (
-            <button type="button" className="secondary" onClick={() => { setEditing(true); setMessage(null); }}>
+            <button ref={editBtnRef} type="button" className="secondary" onClick={handleStartEdit}>
               编辑
             </button>
           )}
@@ -104,7 +134,7 @@ export function SettingsCard({ checkerStatus }: Props) {
           <header>代理设置</header>
           <label className="field">
             <span>LAN 接口</span>
-            <input type="text" value={d.proxy.lan_interface} disabled={!editing}
+            <input ref={firstInputRef} type="text" value={d.proxy.lan_interface} disabled={!editing}
               onInput={e => setDraft({ ...draft, proxy: { ...draft.proxy, lan_interface: (e.target as HTMLInputElement).value } })} />
           </label>
           <label className="field">
@@ -127,14 +157,20 @@ export function SettingsCard({ checkerStatus }: Props) {
         {/* 健康检查 */}
         <article>
           <header>
-            <span>健康检查</span>
+            <span id={healthHeadingId}>健康检查</span>
             <span className={badge.className}>{badge.text}</span>
           </header>
           <label className="field">
-            <span>启用</span>
+            <span id={healthEnableId}>启用</span>
             <span>
-              <input type="checkbox" role="switch" checked={d.checker.enabled} disabled={!editing}
-                onChange={e => setDraft({ ...draft, checker: { ...draft.checker, enabled: (e.target as HTMLInputElement).checked } })} />
+              <input
+                type="checkbox"
+                role="switch"
+                checked={d.checker.enabled}
+                disabled={!editing}
+                aria-labelledby={`${healthHeadingId} ${healthEnableId}`}
+                onChange={e => setDraft({ ...draft, checker: { ...draft.checker, enabled: (e.target as HTMLInputElement).checked } })}
+              />
             </span>
           </label>
           {d.checker.enabled && (

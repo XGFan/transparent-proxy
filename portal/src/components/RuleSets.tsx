@@ -1,3 +1,4 @@
+import { useId } from 'preact/hooks';
 import type { RuleSetView } from '../lib/api/client';
 
 // 输入提示按集合的元素类型给，后端按同一类型校验。
@@ -28,6 +29,8 @@ interface RuleSetsProps {
 }
 
 export function RuleSets({ rules, drafts, feedback, onDraftChange, onAdd, onRemove, onClearFeedback }: RuleSetsProps) {
+  const idPrefix = useId();
+
   return (
     // 区块直接排在页面上，不套外层大卡（§6）；每个 set 一张子卡。
     <section className="section">
@@ -47,7 +50,9 @@ export function RuleSets({ rules, drafts, feedback, onDraftChange, onAdd, onRemo
       )}
 
       <div className="grid-cards">
-        {rules?.map(set => (
+        {rules?.map((set, setIdx) => {
+          const inputId = `${idPrefix}-rule-add-${setIdx}`;
+          return (
           <article key={set.name}>
             <header>
               <span>{set.name}</span>
@@ -87,9 +92,10 @@ export function RuleSets({ rules, drafts, feedback, onDraftChange, onAdd, onRemo
                 )}
 
                 {/* 顶标签（§10）：placeholder 只说格式，不能当标签用 */}
-                <label className="rule-add-label">添加规则</label>
+                <label className="rule-add-label" htmlFor={inputId}>添加规则</label>
                 <div className="rule-add">
                   <input
+                    id={inputId}
                     type="text"
                     placeholder={inputHint(set.type)}
                     value={drafts[set.name] || ''}
@@ -101,6 +107,7 @@ export function RuleSets({ rules, drafts, feedback, onDraftChange, onAdd, onRemo
                     type="button"
                     onClick={() => onAdd(set.name)}
                     disabled={!drafts[set.name] || feedback.loading}
+                    aria-label={`添加 ${set.name} 规则`}
                   >
                     添加
                   </button>
@@ -108,7 +115,8 @@ export function RuleSets({ rules, drafts, feedback, onDraftChange, onAdd, onRemo
               </>
             )}
           </article>
-        ))}
+          );
+        })}
       </div>
     </section>
   );
