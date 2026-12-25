@@ -392,6 +392,9 @@ func (m *NftManager) RenderAndLoadProxyRules() error {
 }
 
 func (m *NftManager) renderProxy() ([]byte, error) {
+	if err := validateInterfaceName(m.config.LanInterface); err != nil {
+		return nil, fmt.Errorf("render proxy.nft: invalid lan_interface: %w", err)
+	}
 	data := struct {
 		SelfMark     int
 		ForcedPort   int
@@ -412,6 +415,9 @@ func (m *NftManager) renderProxy() ([]byte, error) {
 }
 
 func (m *NftManager) renderTransparent() (string, error) {
+	if err := validateInterfaceName(m.config.LanInterface); err != nil {
+		return "", fmt.Errorf("render transparent.nft: invalid lan_interface: %w", err)
+	}
 	data := struct {
 		LanInterface string
 	}{

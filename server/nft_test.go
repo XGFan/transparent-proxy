@@ -361,3 +361,87 @@ func TestSyncAllSets_MissingSetReturnsError(t *testing.T) {
 		t.Errorf("error = %q, want mention of set name ghost", err.Error())
 	}
 }
+
+type recordingNftExecutor struct {
+	calls [][]string
+}
+
+func (r *recordingNftExecutor) Run(args ...string) ([]byte, error) {
+	r.calls = append(r.calls, append([]string(nil), args...))
+	return nil, nil
+}
+
+func TestRender_RejectsInvalidLanInterface(t *testing.T) {
+	invalidCases := []struct {
+		name  string
+		iface string
+	}{
+		{"empty", ""},
+		{"quote_injection", `br-lan" accept; #`},
+		{"newline", "br-lan\naccept"},
+		{"space", "br lan"},
+		{"semicolon", "br-lan;drop"},
+		{"too_long", "abcdefghijklmnop"},
+	}
+
+	for _, tt := range invalidCases {
+		t.Run(tt.name, func(t *testing.T) {
+			exec := &recordingNftExecutor{}
+			files := NewMemoryFileStore()
+			cfg := BuildDefaultConfig().Proxy
+			cfg.LanInterface = tt.iface
+			stateDir := filepath.Join(t.TempDir(), "nft")
+			mgr := NewNftManager(exec, files, cfg, stateDir)
+
+			if _, err := mgr.renderProxy(); err == nil {
+				t.Errorf("renderProxy(%q): expected error, got nil", tt.iface)
+			}
+			if _, err := mgr.renderTransparent(); err == nil {
+				t.Errorf("renderTransparent(%q): expected error, got nil", tt.iface)
+			}
+			if err := mgr.RenderAndLoadProxyRules(); err == nil {
+				t.Errorf("RenderAndLoadProxyRules(%q): expected error, got nil", tt.iface)
+			}
+			if err := mgr.EnableProxy(); err == nil {
+				t.Errorf("EnableProxy(%q): expected error, got nil", tt.iface)
+			}
+			if len(exec.calls) != 0 {
+				t.Errorf("expected no nft executions on invalid lan_interface, got %v", exec.calls)
+			}
+			if _, ok := files.GetFile(filepath.Join(stateDir, "proxy.nft")); ok {
+				t.Error("proxy.nft should not be written on invalid lan_interface")
+			}
+			if _, ok := files.GetFile(tablePostPath); ok {
+				t.Error("table-post file should not be written on invalid lan_interface")
+			}
+		})
+	}
+}
+
+func TestRender_AcceptsValidLanInterfaces(t *testing.T) {
+	for _, iface := range []string{"br-lan", "eth0.10", "lan_0"} {
+		t.Run(iface, func(t *testing.T) {
+			exec := NewMemoryNft()
+			files := NewMemoryFileStore()
+			cfg := BuildDefaultConfig().Proxy
+			cfg.LanInterface = iface
+			mgr := NewNftManager(exec, files, cfg, filepath.Join(t.TempDir(), "nft"))
+
+			proxyOut, err := mgr.renderProxy()
+			if err != nil {
+				t.Fatalf("renderProxy(%q): %v", iface, err)
+			}
+			if !strings.Contains(string(proxyOut), `fib daddr oifname "`+iface+`" return`) {
+				t.Errorf("renderProxy(%q) missing expected interface rule", iface)
+			}
+
+			transparentOut, err := mgr.renderTransparent()
+			if err != nil {
+				t.Fatalf("renderTransparent(%q): %v", iface, err)
+			}
+			if !strings.Contains(transparentOut, `iifname "`+iface+`" jump transparent_proxy`) {
+				t.Errorf("renderTransparent(%q) missing expected interface rule", iface)
+			}
+		})
+	}
+}
