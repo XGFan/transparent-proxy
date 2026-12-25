@@ -42,9 +42,14 @@ func (m *MemoryNft) Run(args ...string) ([]byte, error) {
 
 	cmd := strings.Join(args, " ")
 
-	// nft -j list sets inet fw4
-	if cmd == "-j list sets inet fw4" {
+	// nft -j list sets inet fw4 / nft -t -j list sets table inet fw4
+	if cmd == "-j list sets inet fw4" || cmd == "-t -j list sets table inet fw4" || cmd == "-t -j list sets inet fw4" {
 		return m.jsonListSets(), nil
+	}
+
+	// nft -j -f <file>
+	if len(args) >= 3 && args[0] == "-j" && args[1] == "-f" {
+		return m.jsonRunBatch(args[2])
 	}
 
 	// nft -j list set inet fw4 <name>
@@ -179,12 +184,7 @@ func (m *MemoryNft) jsonListSets() []byte {
 	return data
 }
 
-func (m *MemoryNft) jsonListSet(name string) ([]byte, error) {
-	s, ok := m.sets[name]
-	if !ok {
-		return nil, fmt.Errorf("set %s does not exist", name)
-	}
-
+func (m *MemoryNft) setJSONObject(name string, s *memorySet) map[string]any {
 	var elems []any
 	for elem := range s.elements {
 		elems = append(elems, elem)
@@ -199,10 +199,87 @@ func (m *MemoryNft) jsonListSet(name string) ([]byte, error) {
 	if len(elems) > 0 {
 		setObj["elem"] = elems
 	}
+	return setObj
+}
+
+func (m *MemoryNft) jsonRunBatch(path string) ([]byte, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
 
 	items := []any{
 		map[string]any{"metainfo": map[string]any{"version": "1.0"}},
-		map[string]any{"set": setObj},
+	}
+
+	for _, rawLine := range strings.Split(string(data), "\n") {
+		line := strings.TrimSpace(rawLine)
+		if line == "" {
+			continue
+		}
+		fields := strings.Fields(line)
+		if len(fields) == 5 && fields[0] == "list" && fields[1] == "set" && fields[2] == "inet" && fields[3] == "fw4" {
+			name := fields[4]
+			s, ok := m.sets[name]
+			if !ok {
+				return nil, fmt.Errorf("set %s does not exist", name)
+			}
+			items = append(items, map[string]any{"set": m.setJSONObject(name, s)})
+			continue
+		}
+		if len(fields) == 5 && fields[0] == "list" && fields[1] == "chain" && fields[2] == "inet" && fields[3] == "fw4" {
+			chain := fields[4]
+			items = append(items, map[string]any{
+				"chain": map[string]any{
+					"family": "inet",
+					"table":  "fw4",
+					"name":   chain,
+				},
+			})
+			if m.proxyEnabled {
+				switch chain {
+				case "mangle_prerouting":
+					items = append(items, map[string]any{
+						"rule": map[string]any{
+							"family": "inet",
+							"table":  "fw4",
+							"chain":  "mangle_prerouting",
+							"expr": []any{
+								map[string]any{"jump": map[string]any{"target": "transparent_proxy"}},
+							},
+						},
+					})
+				case "mangle_output":
+					items = append(items, map[string]any{
+						"rule": map[string]any{
+							"family": "inet",
+							"table":  "fw4",
+							"chain":  "mangle_output",
+							"expr": []any{
+								map[string]any{"jump": map[string]any{"target": "transparent_proxy_mask"}},
+							},
+						},
+					})
+				}
+			}
+			continue
+		}
+		return nil, fmt.Errorf("mock: unrecognized batch command: %s", line)
+	}
+
+	out, _ := json.Marshal(map[string]any{"nftables": items})
+	return out, nil
+}
+
+func (m *MemoryNft) jsonListSet(name string) ([]byte, error) {
+	s, ok := m.sets[name]
+	if !ok {
+		return nil, fmt.Errorf("set %s does not exist", name)
+	}
+
+	items := []any{
+		map[string]any{"metainfo": map[string]any{"version": "1.0"}},
+		map[string]any{"set": m.setJSONObject(name, s)},
 	}
 	data, _ := json.Marshal(map[string]any{"nftables": items})
 	return data, nil

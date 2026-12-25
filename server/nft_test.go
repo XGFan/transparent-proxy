@@ -352,12 +352,222 @@ func TestSyncAllSets(t *testing.T) {
 func TestSyncAllSets_MissingSetReturnsError(t *testing.T) {
 	nft, _, _ := newTestNft(t)
 
-	// "ghost" was never created in MemoryNft, so textListSet will return an error.
+	// "ghost" was never created in MemoryNft, so GetSets will return an error for it.
 	err := nft.SyncAllSets([]string{"ghost"})
 	if err == nil {
 		t.Fatal("expected error for missing set, got nil")
 	}
 	if !strings.Contains(err.Error(), "ghost") {
 		t.Errorf("error = %q, want mention of set name ghost", err.Error())
+	}
+}
+
+type recordingNftExecutor struct {
+	inner NftExecutor
+	calls [][]string
+}
+
+func (r *recordingNftExecutor) Run(args ...string) ([]byte, error) {
+	cp := append([]string(nil), args...)
+	r.calls = append(r.calls, cp)
+	return r.inner.Run(args...)
+}
+
+func (r *recordingNftExecutor) reset() {
+	r.calls = nil
+}
+
+func TestProxyEnabled_ShortCircuitsWhenPreroutingMatches(t *testing.T) {
+	mem := NewMemoryNft()
+	mem.proxyEnabled = true
+	rec := &recordingNftExecutor{inner: mem}
+	files := NewMemoryFileStore()
+	config := BuildDefaultConfig()
+	nft := NewNftManager(rec, files, config.Proxy, filepath.Join(t.TempDir(), "nft"))
+
+	enabled, err := nft.ProxyEnabled()
+	if err != nil {
+		t.Fatalf("ProxyEnabled: %v", err)
+	}
+	if !enabled {
+		t.Fatal("expected proxy to be enabled")
+	}
+	if len(rec.calls) != 1 {
+		t.Fatalf("expected 1 nft call when mangle_prerouting matches, got %d: %v", len(rec.calls), rec.calls)
+	}
+	if strings.Join(rec.calls[0], " ") != "list chain inet fw4 mangle_prerouting" {
+		t.Errorf("unexpected call: %v", rec.calls[0])
+	}
+	for _, call := range rec.calls {
+		if strings.Contains(strings.Join(call, " "), "mangle_output") {
+			t.Errorf("unexpected redundant mangle_output call: %v", call)
+		}
+	}
+}
+
+func TestEnsureSetsExist_TerseListAndSingleBatch(t *testing.T) {
+	mem := NewMemoryNft()
+	rec := &recordingNftExecutor{inner: mem}
+	files := NewMemoryFileStore()
+	config := BuildDefaultConfig()
+	nft := NewNftManager(rec, files, config.Proxy, filepath.Join(t.TempDir(), "nft"))
+
+	// Seed one existing set and one state file for restoration.
+	mem.sets["direct_src"] = &memorySet{setType: setTypeIPv4, elements: map[string]struct{}{"1.1.1.1": {}}}
+	savedMAC := "set allow_v6_mac {\n    type ether_addr\n    elements = {\n        00:16:3e:c7:a4:3b\n    }\n}\n"
+	if err := files.WriteFile(filepath.Join(nft.statePath, "allow_v6_mac.nft"), []byte(savedMAC), 0644); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := nft.EnsureSetsExist(config.Nft.Sets); err != nil {
+		t.Fatalf("EnsureSetsExist: %v", err)
+	}
+
+	// Must be exactly 2 calls: terse list sets + 1 loadBatch for all missing sets.
+	if len(rec.calls) != 2 {
+		t.Fatalf("expected 2 nft calls (terse list + 1 batch), got %d: %v", len(rec.calls), rec.calls)
+	}
+	if got := strings.Join(rec.calls[0], " "); got != "-t -j list sets table inet fw4" {
+		t.Errorf("first call = %q, want terse set listing", got)
+	}
+	if len(rec.calls[1]) < 2 || rec.calls[1][0] != "-f" {
+		t.Errorf("second call = %v, want -f <tmpfile>", rec.calls[1])
+	}
+	if _, ok := mem.sets["allow_v6_mac"].elements["00:16:3e:c7:a4:3b"]; !ok {
+		t.Error("allow_v6_mac was not restored from state file")
+	}
+
+	// Calling again when all sets exist should take only 1 call (terse list, no loadBatch).
+	rec.reset()
+	if err := nft.EnsureSetsExist(config.Nft.Sets); err != nil {
+		t.Fatalf("second EnsureSetsExist: %v", err)
+	}
+	if len(rec.calls) != 1 {
+		t.Fatalf("expected 1 nft call when all sets exist, got %d: %v", len(rec.calls), rec.calls)
+	}
+}
+
+func TestSyncAllSets_FormatsAndRoundTripsAllSetTypes(t *testing.T) {
+	nft, exec, files := newTestNft(t)
+
+	exec.mu.Lock()
+	exec.sets["direct_dst"] = &memorySet{
+		setType: setTypeIPv4,
+		elements: map[string]struct{}{
+			"192.168.1.10-192.168.1.20": {},
+			"10.0.0.0/8":                {},
+			"1.2.3.4":                   {},
+		},
+	}
+	exec.sets["direct_dst6"] = &memorySet{
+		setType: setTypeIPv6,
+		elements: map[string]struct{}{
+			"2406:da14::/32":            {},
+			"2001:db8::10-2001:db8::20": {},
+			"2001:db8::1":               {},
+		},
+	}
+	exec.sets["allow_v6_mac"] = &memorySet{
+		setType: setTypeMAC,
+		elements: map[string]struct{}{
+			"bc:24:11:0a:61:97": {},
+			"00:16:3e:c7:a4:3b": {},
+		},
+	}
+	exec.sets["proxy_src"] = &memorySet{
+		setType:  setTypeIPv4,
+		elements: map[string]struct{}{},
+	}
+	exec.mu.Unlock()
+
+	sets := []string{"direct_dst", "direct_dst6", "allow_v6_mac", "proxy_src"}
+	if err := nft.SyncAllSets(sets); err != nil {
+		t.Fatalf("SyncAllSets: %v", err)
+	}
+
+	// Verify deterministic sorted output and proper set headers.
+	v4Data, ok := files.GetFile(filepath.Join(nft.statePath, "direct_dst.nft"))
+	if !ok {
+		t.Fatal("direct_dst.nft not written")
+	}
+	wantV4 := "set direct_dst {\n    type ipv4_addr\n    flags interval\n    auto-merge\n    elements = {\n        1.2.3.4,\n        10.0.0.0/8,\n        192.168.1.10-192.168.1.20\n    }\n}\n"
+	if string(v4Data) != wantV4 {
+		t.Errorf("direct_dst.nft =\n%s\nwant:\n%s", string(v4Data), wantV4)
+	}
+
+	macData, ok := files.GetFile(filepath.Join(nft.statePath, "allow_v6_mac.nft"))
+	if !ok {
+		t.Fatal("allow_v6_mac.nft not written")
+	}
+	if strings.Contains(string(macData), "flags interval") {
+		t.Errorf("MAC set file should not have flags interval:\n%s", string(macData))
+	}
+
+	emptyData, ok := files.GetFile(filepath.Join(nft.statePath, "proxy_src.nft"))
+	if !ok {
+		t.Fatal("proxy_src.nft not written")
+	}
+	if strings.Contains(string(emptyData), "elements") {
+		t.Errorf("empty set file should not have elements block:\n%s", string(emptyData))
+	}
+
+	// Round-trip: clear in-memory sets and restore via EnsureSetsExist.
+	exec.mu.Lock()
+	exec.sets = make(map[string]*memorySet)
+	exec.mu.Unlock()
+
+	if err := nft.EnsureSetsExist(sets); err != nil {
+		t.Fatalf("EnsureSetsExist restore: %v", err)
+	}
+
+	exec.mu.Lock()
+	defer exec.mu.Unlock()
+	if len(exec.sets["direct_dst"].elements) != 3 {
+		t.Errorf("restored direct_dst elems = %v, want 3", exec.sets["direct_dst"].elements)
+	}
+	if len(exec.sets["direct_dst6"].elements) != 3 {
+		t.Errorf("restored direct_dst6 elems = %v, want 3", exec.sets["direct_dst6"].elements)
+	}
+	if len(exec.sets["allow_v6_mac"].elements) != 2 || exec.sets["allow_v6_mac"].setType != setTypeMAC {
+		t.Errorf("restored allow_v6_mac = %+v", exec.sets["allow_v6_mac"])
+	}
+	if len(exec.sets["proxy_src"].elements) != 0 {
+		t.Errorf("restored proxy_src elems = %v, want 0", exec.sets["proxy_src"].elements)
+	}
+}
+
+func TestGetSets_BatchedAndMissingSetFallback(t *testing.T) {
+	mem := NewMemoryNft()
+	rec := &recordingNftExecutor{inner: mem}
+	files := NewMemoryFileStore()
+	config := BuildDefaultConfig()
+	nft := NewNftManager(rec, files, config.Proxy, filepath.Join(t.TempDir(), "nft"))
+
+	mem.sets["direct_src"] = &memorySet{setType: setTypeIPv4, elements: map[string]struct{}{"1.2.3.4": {}}}
+	mem.sets["allow_v6_mac"] = &memorySet{setType: setTypeMAC, elements: map[string]struct{}{"00:16:3e:c7:a4:3b": {}}}
+
+	// Happy path: 1 batched -j -f call.
+	snaps := nft.GetSets([]string{"direct_src", "allow_v6_mac"})
+	if len(rec.calls) != 1 {
+		t.Fatalf("expected 1 nft call, got %d: %v", len(rec.calls), rec.calls)
+	}
+	if len(snaps) != 2 || snaps[0].Err != nil || snaps[1].Err != nil {
+		t.Fatalf("unexpected snapshots: %+v", snaps)
+	}
+
+	// Missing set: remaining sets succeed, missing set carries error.
+	rec.reset()
+	snaps = nft.GetSets([]string{"direct_src", "missing_set", "allow_v6_mac"})
+	if len(snaps) != 3 {
+		t.Fatalf("expected 3 snapshots, got %d", len(snaps))
+	}
+	if snaps[0].Err != nil || len(snaps[0].Elems) != 1 {
+		t.Errorf("direct_src snapshot = %+v, want 1 elem no err", snaps[0])
+	}
+	if snaps[1].Err == nil {
+		t.Errorf("missing_set snapshot = %+v, want error", snaps[1])
+	}
+	if snaps[2].Err != nil || len(snaps[2].Elems) != 1 {
+		t.Errorf("allow_v6_mac snapshot = %+v, want 1 elem no err", snaps[2])
 	}
 }

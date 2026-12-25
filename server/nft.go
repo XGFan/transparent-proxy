@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"sort"
 	"strings"
 	"sync"
 	"text/template"
@@ -63,44 +64,84 @@ func NewNftManager(executor NftExecutor, files FileStore, proxyConfig ProxyConfi
 // --- Set Operations ---
 
 // EnsureSetsExist makes sure every named set exists in inet fw4.
-// A set that is missing from the kernel but has a state file is restored from that
-// file: creating it empty would let the next sync overwrite the saved elements.
+// It queries existing set names once with a terse listing (omitting elements) and
+// applies all missing state-file restorations and set declarations in one loadBatch
+// transaction.
 func (m *NftManager) EnsureSetsExist(setNames []string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
+	if len(setNames) == 0 {
+		return nil
+	}
+
+	existing := make(map[string]struct{})
+	output, err := m.exec.Run("-t", "-j", "list", "sets", "table", "inet", "fw4")
+	if err != nil {
+		log.Printf("list existing nft sets failed (will create/restore): %v", err)
+	} else {
+		names, parseErr := parseNftSetNames(output)
+		if parseErr == nil {
+			for _, n := range names {
+				existing[n] = struct{}{}
+			}
+		}
+	}
+
+	var missingBlocks []string
+	var restoredNames []string
+	var createdNames []string
+
 	for _, name := range setNames {
-		if m.setExists(name) {
+		if _, ok := existing[name]; ok {
 			log.Printf("nft set %s already exists", name)
 			continue
 		}
-		restored, err := m.restoreSetFromFile(name)
+		// Prevent duplicate declarations if setNames contains duplicates.
+		existing[name] = struct{}{}
+
+		content, hasFile, err := m.readSetStateFile(name)
 		if err != nil {
 			return err
 		}
-		if restored {
-			log.Printf("nft set %s restored from state file", name)
+		if hasFile {
+			missingBlocks = append(missingBlocks, content)
+			restoredNames = append(restoredNames, name)
 			continue
 		}
-		log.Printf("creating nft set %s", name)
-		if _, err := m.exec.Run(append([]string{"add", "set", "inet", "fw4", name}, setSpecArgs(name)...)...); err != nil {
-			return fmt.Errorf("create set %s: %w", name, err)
+		missingBlocks = append(missingBlocks, setDeclaration(name))
+		createdNames = append(createdNames, name)
+	}
+
+	if len(missingBlocks) == 0 {
+		return nil
+	}
+
+	var batch strings.Builder
+	batch.WriteString("table inet fw4 {\n")
+	for _, block := range missingBlocks {
+		batch.WriteString(block)
+		if !strings.HasSuffix(block, "\n") {
+			batch.WriteByte('\n')
 		}
+	}
+	batch.WriteString("}\n")
+
+	if err := m.loadBatch(batch.String()); err != nil {
+		return fmt.Errorf("ensure sets exist: %w", err)
+	}
+
+	for _, name := range restoredNames {
+		log.Printf("nft set %s restored from state file", name)
+	}
+	for _, name := range createdNames {
+		log.Printf("creating nft set %s", name)
 	}
 	return nil
 }
 
-// setSpecArgs is the "{ type ...; }" part of "nft add set". Address sets are interval
-// sets so they accept prefixes and ranges; MAC sets hold single addresses.
-func setSpecArgs(name string) []string {
-	setType := setTypeOf(name)
-	if setType == setTypeMAC {
-		return []string{"{", "type", setType, ";", "}"}
-	}
-	return []string{"{", "type", setType, ";", "flags", "interval", ";", "auto-merge", ";", "}"}
-}
-
-// setDeclaration is the same spec as an nft file snippet (no elements).
+// setDeclaration is the nft file snippet for an empty set declaration.
+// Address sets are interval sets so they accept prefixes and ranges; MAC sets hold single addresses.
 func setDeclaration(name string) string {
 	setType := setTypeOf(name)
 	if setType == setTypeMAC {
@@ -109,22 +150,42 @@ func setDeclaration(name string) string {
 	return fmt.Sprintf("set %s {\n    type %s\n    flags interval\n    auto-merge\n}\n", name, setType)
 }
 
-func (m *NftManager) restoreSetFromFile(name string) (bool, error) {
+// formatSetStateFile renders a set definition with sorted elements in the format
+// expected by fw4 and EnsureSetsExist restoration.
+func formatSetStateFile(name string, elems []string) string {
+	decl := setDeclaration(name)
+	if len(elems) == 0 {
+		return decl
+	}
+	sorted := append([]string(nil), elems...)
+	sort.Strings(sorted)
+
+	var elemBlock strings.Builder
+	elemBlock.WriteString("    elements = {\n")
+	for i, e := range sorted {
+		if i < len(sorted)-1 {
+			fmt.Fprintf(&elemBlock, "        %s,\n", e)
+		} else {
+			fmt.Fprintf(&elemBlock, "        %s\n", e)
+		}
+	}
+	elemBlock.WriteString("    }\n}\n")
+	return strings.TrimSuffix(decl, "}\n") + elemBlock.String()
+}
+
+func (m *NftManager) readSetStateFile(name string) (string, bool, error) {
 	path := filepath.Join(m.statePath, name+".nft")
 	content, err := m.files.ReadFile(path)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
-			return false, nil
+			return "", false, nil
 		}
-		return false, fmt.Errorf("read %s: %w", path, err)
+		return "", false, fmt.Errorf("read %s: %w", path, err)
 	}
 	if strings.TrimSpace(string(content)) == "" {
-		return false, nil
+		return "", false, nil
 	}
-	if err := m.loadBatch(fmt.Sprintf("table inet fw4 {\n%s}\n", content)); err != nil {
-		return false, fmt.Errorf("restore set %s from %s: %w", name, path, err)
-	}
-	return true, nil
+	return string(content), true, nil
 }
 
 // LoadSet replaces the content of a set with the given definition ("set name { ... }")
@@ -145,26 +206,40 @@ func (m *NftManager) LoadSet(name, definition string) error {
 	return nil
 }
 
-// loadBatch runs "nft -f" on the given text; nft applies a file as one transaction.
-func (m *NftManager) loadBatch(content string) error {
+// runBatchFile writes content to a temporary file and runs nft with flags followed by the path.
+func (m *NftManager) runBatchFile(content string, flags ...string) ([]byte, error) {
 	tmpFile, err := os.CreateTemp("", "tp-*.nft")
 	if err != nil {
-		return fmt.Errorf("create temp nft file: %w", err)
+		return nil, fmt.Errorf("create temp nft file: %w", err)
 	}
 	tmpPath := tmpFile.Name()
 	defer os.Remove(tmpPath)
 
 	if _, err := tmpFile.WriteString(content); err != nil {
 		tmpFile.Close()
-		return fmt.Errorf("write temp nft file: %w", err)
+		return nil, fmt.Errorf("write temp nft file: %w", err)
 	}
 	if err := tmpFile.Close(); err != nil {
-		return fmt.Errorf("close temp nft file: %w", err)
+		return nil, fmt.Errorf("close temp nft file: %w", err)
 	}
-	if _, err := m.exec.Run("-f", tmpPath); err != nil {
-		return err
-	}
-	return nil
+	args := make([]string, 0, len(flags)+1)
+	args = append(args, flags...)
+	args = append(args, tmpPath)
+	return m.exec.Run(args...)
+}
+
+// loadBatch runs "nft -f" on the given text; nft applies a file as one transaction.
+func (m *NftManager) loadBatch(content string) error {
+	_, err := m.runBatchFile(content, "-f")
+	return err
+}
+
+// SetSnapshot holds the kernel type, elements, and any read error for a single nft set.
+type SetSnapshot struct {
+	Name  string
+	Type  string
+	Elems []string
+	Err   error
 }
 
 // GetSet returns the type and elements of an nft set.
@@ -172,6 +247,89 @@ func (m *NftManager) GetSet(setName string) (string, []string, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	return m.getSetJSON(setName)
+}
+
+// GetSets queries all requested managed sets in one batched "nft -j -f" invocation.
+// If the batch fails (e.g. a set is missing from the kernel), it falls back to per-set
+// reads so remaining sets still succeed and missing sets carry their individual error.
+func (m *NftManager) GetSets(setNames []string) []SetSnapshot {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.getSets(setNames)
+}
+
+// GetStatusSnapshot queries all requested sets and both proxy hook chains in one
+// batched "nft -j -f" invocation. If the batch fails, it falls back to getSets + proxyEnabled.
+func (m *NftManager) GetStatusSnapshot(setNames []string) ([]SetSnapshot, bool, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+
+	var batch strings.Builder
+	for _, name := range setNames {
+		fmt.Fprintf(&batch, "list set inet fw4 %s\n", name)
+	}
+	batch.WriteString("list chain inet fw4 mangle_prerouting\n")
+	batch.WriteString("list chain inet fw4 mangle_output\n")
+
+	output, err := m.runBatchFile(batch.String(), "-j", "-f")
+	if err == nil {
+		parsed, parseErr := parseNftSetsJSON(output)
+		if parseErr == nil {
+			snapshots := buildSetSnapshots(setNames, parsed)
+			enabled := parseNftProxyEnabledJSON(output)
+			return snapshots, enabled, nil
+		}
+	}
+
+	snapshots := m.getSets(setNames)
+	enabled, proxyErr := m.proxyEnabled()
+	return snapshots, enabled, proxyErr
+}
+
+func (m *NftManager) getSets(setNames []string) []SetSnapshot {
+	if len(setNames) == 0 {
+		return nil
+	}
+
+	var batch strings.Builder
+	for _, name := range setNames {
+		fmt.Fprintf(&batch, "list set inet fw4 %s\n", name)
+	}
+
+	output, err := m.runBatchFile(batch.String(), "-j", "-f")
+	if err == nil {
+		parsed, parseErr := parseNftSetsJSON(output)
+		if parseErr == nil {
+			return buildSetSnapshots(setNames, parsed)
+		}
+	}
+
+	results := make([]SetSnapshot, len(setNames))
+	for i, name := range setNames {
+		typ, elems, getErr := m.getSetJSON(name)
+		results[i] = SetSnapshot{
+			Name:  name,
+			Type:  typ,
+			Elems: elems,
+			Err:   getErr,
+		}
+	}
+	return results
+}
+
+func buildSetSnapshots(setNames []string, parsed map[string]SetSnapshot) []SetSnapshot {
+	results := make([]SetSnapshot, len(setNames))
+	for i, name := range setNames {
+		if snap, ok := parsed[name]; ok {
+			results[i] = snap
+		} else {
+			results[i] = SetSnapshot{
+				Name: name,
+				Err:  fmt.Errorf("set %s not found in nft output", name),
+			}
+		}
+	}
+	return results
 }
 
 // AddToSet adds an element to an nft set and persists to file.
@@ -198,17 +356,37 @@ func (m *NftManager) RemoveFromSet(setName, data string) error {
 	return m.syncSetToFile(setName)
 }
 
-// SyncAllSets persists all managed sets to files.
+// SyncAllSets persists all managed sets to files using a single batched nft read.
 func (m *NftManager) SyncAllSets(setNames []string) error {
+	_, err := m.SyncSets(setNames)
+	return err
+}
+
+// SyncSets reads all managed sets in one batched nft invocation, writes each set's
+// .nft state file from that snapshot, and returns the snapshots for callers.
+func (m *NftManager) SyncSets(setNames []string) ([]SetSnapshot, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
-	for _, name := range setNames {
-		if err := m.syncSetToFile(name); err != nil {
-			return err
+	if len(setNames) == 0 {
+		return nil, nil
+	}
+
+	snapshots := m.getSets(setNames)
+	for _, snap := range snapshots {
+		if snap.Err != nil {
+			return nil, fmt.Errorf("list set %s: %w", snap.Name, snap.Err)
 		}
 	}
-	return nil
+
+	for _, snap := range snapshots {
+		content := formatSetStateFile(snap.Name, snap.Elems)
+		targetPath := filepath.Join(m.statePath, snap.Name+".nft")
+		if err := m.files.WriteFile(targetPath, []byte(content), 0644); err != nil {
+			return nil, fmt.Errorf("sync set %s to %s: %w", snap.Name, targetPath, err)
+		}
+	}
+	return snapshots, nil
 }
 
 func (m *NftManager) syncSetToFile(setName string) error {
@@ -232,12 +410,6 @@ func (m *NftManager) syncSetToFile(setName string) error {
 		return fmt.Errorf("sync set %s to %s: %w", setName, targetPath, err)
 	}
 	return nil
-}
-
-// setExists checks if a named set exists by trying to list it.
-func (m *NftManager) setExists(name string) bool {
-	_, err := m.exec.Run("-j", "list", "set", "inet", "fw4", name)
-	return err == nil
 }
 
 func (m *NftManager) getSetJSON(setName string) (string, []string, error) {
@@ -267,12 +439,14 @@ func (m *NftManager) proxyEnabled() (bool, error) {
 	if err != nil {
 		return false, fmt.Errorf("list mangle_prerouting: %w", err)
 	}
+	if strings.Contains(string(prerouting), "jump transparent_proxy") {
+		return true, nil
+	}
 	output, err := m.exec.Run("list", "chain", "inet", "fw4", "mangle_output")
 	if err != nil {
 		return false, fmt.Errorf("list mangle_output: %w", err)
 	}
-	return strings.Contains(string(prerouting), "jump transparent_proxy") ||
-		strings.Contains(string(output), "jump transparent_proxy_mask"), nil
+	return strings.Contains(string(output), "jump transparent_proxy_mask"), nil
 }
 
 // EnableProxy loads transparent proxy rules and persists them.
@@ -439,13 +613,42 @@ func parseNftSetNames(data []byte) ([]string, error) {
 }
 
 func parseNftSetJSON(data []byte) (string, []string, error) {
-	sets := gjson.GetBytes(data, "nftables.#.set|0")
-	if !sets.Exists() {
+	setObj := gjson.GetBytes(data, "nftables.#.set|0")
+	if !setObj.Exists() {
 		return "", nil, fmt.Errorf("no set found in nft json output")
 	}
+	return parseNftSetObject(setObj)
+}
 
-	setType := sets.Get("type").String()
-	elems := sets.Get("elem")
+func parseNftSetsJSON(data []byte) (map[string]SetSnapshot, error) {
+	parsed := make(map[string]SetSnapshot)
+	var firstErr error
+	gjson.GetBytes(data, "nftables.#.set").ForEach(func(_, setObj gjson.Result) bool {
+		name := setObj.Get("name").String()
+		if name == "" {
+			return true
+		}
+		setType, elems, err := parseNftSetObject(setObj)
+		if err != nil {
+			firstErr = fmt.Errorf("parse set %s: %w", name, err)
+			return false
+		}
+		parsed[name] = SetSnapshot{
+			Name:  name,
+			Type:  setType,
+			Elems: elems,
+		}
+		return true
+	})
+	if firstErr != nil {
+		return nil, firstErr
+	}
+	return parsed, nil
+}
+
+func parseNftSetObject(setObj gjson.Result) (string, []string, error) {
+	setType := setObj.Get("type").String()
+	elems := setObj.Get("elem")
 	if !elems.Exists() {
 		return setType, nil, nil
 	}
@@ -459,6 +662,29 @@ func parseNftSetJSON(data []byte) (string, []string, error) {
 		result = append(result, s)
 	}
 	return setType, result, nil
+}
+
+func parseNftProxyEnabledJSON(data []byte) bool {
+	enabled := false
+	gjson.GetBytes(data, "nftables.#.rule").ForEach(func(_, rule gjson.Result) bool {
+		chain := rule.Get("chain").String()
+		if chain != "mangle_prerouting" && chain != "mangle_output" {
+			return true
+		}
+		for _, expr := range rule.Get("expr").Array() {
+			target := expr.Get("jump.target").String()
+			if chain == "mangle_prerouting" && strings.HasPrefix(target, "transparent_proxy") {
+				enabled = true
+				return false
+			}
+			if chain == "mangle_output" && target == "transparent_proxy_mask" {
+				enabled = true
+				return false
+			}
+		}
+		return true
+	})
+	return enabled
 }
 
 func parseNftElement(v gjson.Result) (string, error) {

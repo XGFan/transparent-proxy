@@ -100,9 +100,10 @@ func handleIP(c *gin.Context) {
 
 func handleStatus(c *gin.Context, app *App) {
 	config := app.Config()
-	rules := listRuleSets(app)
+	snapshots, enabled, proxyErr := app.nft.GetStatusSnapshot(config.Nft.Sets)
+	rules := formatRuleSetViews(snapshots)
 
-	proxyEnabled, proxyStatus := currentProxyState(app)
+	proxyEnabled, proxyStatus := proxyStateFromResult(enabled, proxyErr)
 	checker := app.checker
 
 	apiOK(c, gin.H{
@@ -320,17 +321,18 @@ func handleRuleRemove(c *gin.Context, app *App) {
 
 func handleRuleSync(c *gin.Context, app *App) {
 	config := app.Config()
-	if err := app.nft.SyncAllSets(config.Nft.Sets); err != nil {
+	snapshots, err := app.nft.SyncSets(config.Nft.Sets)
+	if err != nil {
 		apiServerError(c, "sync rules failed", err)
 		return
 	}
 
 	var results []gin.H
-	for _, name := range config.Nft.Sets {
-		ruleSet := getRuleSet(app, name)
+	for _, snap := range snapshots {
+		ruleSet := ruleSetView{Name: snap.Name, Type: snap.Type, Elems: snap.Elems}
 		results = append(results, gin.H{
 			"rule":      ruleSet,
-			"operation": gin.H{"action": "sync", "result": "applied", "output": filepath.Join(config.Nft.StatePath, name+".nft")},
+			"operation": gin.H{"action": "sync", "result": "applied", "output": filepath.Join(config.Nft.StatePath, snap.Name+".nft")},
 		})
 	}
 	apiOK(c, gin.H{"synced": config.Nft.Sets, "results": results})
@@ -357,6 +359,10 @@ func handleRefreshRoute(c *gin.Context, app *App) {
 
 func currentProxyState(app *App) (bool, string) {
 	enabled, err := app.nft.ProxyEnabled()
+	return proxyStateFromResult(enabled, err)
+}
+
+func proxyStateFromResult(enabled bool, err error) (bool, string) {
 	if err != nil {
 		return false, "unknown"
 	}
@@ -412,14 +418,17 @@ func getRuleSet(app *App, setName string) ruleSetView {
 
 func listRuleSets(app *App) []gin.H {
 	config := app.Config()
+	return formatRuleSetViews(app.nft.GetSets(config.Nft.Sets))
+}
+
+func formatRuleSetViews(snapshots []SetSnapshot) []gin.H {
 	var rules []gin.H
-	for _, name := range config.Nft.Sets {
-		typ, elems, err := app.nft.GetSet(name)
-		if err != nil {
-			rules = append(rules, gin.H{"name": name, "type": "", "elems": []string{}, "error": err.Error()})
+	for _, snap := range snapshots {
+		if snap.Err != nil {
+			rules = append(rules, gin.H{"name": snap.Name, "type": "", "elems": []string{}, "error": snap.Err.Error()})
 			continue
 		}
-		rules = append(rules, gin.H{"name": name, "type": typ, "elems": elems})
+		rules = append(rules, gin.H{"name": snap.Name, "type": snap.Type, "elems": snap.Elems})
 	}
 	return rules
 }
