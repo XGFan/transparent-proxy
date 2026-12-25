@@ -46,7 +46,7 @@ X-Api-Key: {{apiKey}}
 GET {{host}}/api/checker
 X-Api-Key: {{apiKey}}
 
-### checker：写健康检查配置（on_failure 保持原值，不接受该字段）
+### checker：写健康检查配置（on_failure、proxy、bark_* 保持原值，不接受这些字段）
 PUT {{host}}/api/checker
 Content-Type: application/json
 X-Api-Key: {{apiKey}}
