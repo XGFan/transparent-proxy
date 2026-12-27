@@ -21,6 +21,13 @@ export function useStatus() {
     return () => { alive.current = false; };
   }, []);
 
+  const patchStatus = useCallback((updater: (prev: StatusData | null) => StatusData | null) => {
+    if (!alive.current) return;
+    epoch.current += 1;
+    setStatus(updater);
+    setLoading(false);
+  }, []);
+
   const refresh = useCallback(async () => {
     const mine = ++epoch.current;
     // 仍是最新一次请求、且组件还挂着，才允许写状态
@@ -42,5 +49,5 @@ export function useStatus() {
 
   useEffect(() => { refresh(); }, [refresh]);
 
-  return { status, setStatus, loading, error, refresh };
+  return { status, patchStatus, loading, error, refresh };
 }

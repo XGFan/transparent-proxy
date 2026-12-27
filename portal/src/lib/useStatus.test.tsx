@@ -26,11 +26,20 @@ async function flush() {
 }
 
 function Probe() {
-  const { status, refresh } = useStatus();
+  const { status, patchStatus, refresh } = useStatus();
   return (
     <div>
       <span id="value">{status?.proxy?.status ?? '-'}</span>
       <button id="go" type="button" onClick={() => { refresh(); }}>go</button>
+      <button
+        id="patch"
+        type="button"
+        onClick={() => {
+          patchStatus(prev => (prev ? { ...prev, proxy: { enabled: false, status: 'stopped' } } : statusWith('stopped')));
+        }}
+      >
+        patch
+      </button>
     </div>
   );
 }
@@ -63,6 +72,32 @@ describe('useStatus 的过期响应保护', () => {
 
     // 第一次请求（先发）后回：必须被丢弃
     slow.resolve(statusWith('running'));
+    await flush();
+    expect(host.querySelector('#value')!.textContent).toBe('stopped');
+  });
+
+  it('patchStatus 后，先发在途的 refresh 响应到达不会回滚补丁状态', async () => {
+    const initial = deferred<StatusData>();
+    const staleRefresh = deferred<StatusData>();
+    const calls = [initial.promise, staleRefresh.promise];
+    let n = 0;
+    const api = { getStatus: () => calls[n++]! } as unknown as ApiClient;
+
+    render(<ApiContext.Provider value={api}><Probe /></ApiContext.Provider>, host);
+    await flush();
+    initial.resolve(statusWith('running'));
+    await flush();
+    expect(host.querySelector('#value')!.textContent).toBe('running');
+
+    // 发起一次慢 refresh，随后本地 patchStatus 更新状态
+    host.querySelector<HTMLButtonElement>('#go')!.click();
+    await flush();
+    host.querySelector<HTMLButtonElement>('#patch')!.click();
+    await flush();
+    expect(host.querySelector('#value')!.textContent).toBe('stopped');
+
+    // 旧 refresh 晚到：必须被丢弃
+    staleRefresh.resolve(statusWith('running'));
     await flush();
     expect(host.querySelector('#value')!.textContent).toBe('stopped');
   });

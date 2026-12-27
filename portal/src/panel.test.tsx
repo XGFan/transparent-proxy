@@ -42,14 +42,24 @@ describe('面板 custom element', () => {
     expect(el.shadowRoot).not.toBeNull();
     expect(el.shadowRoot!.querySelector('style')?.textContent).toContain('.pico');
     expect(el.shadowRoot!.querySelector('.pico')).not.toBeNull();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
     expect(fetchMock.mock.calls[0]![0]).toBe('/tp/api/status');
   });
 
-  it('401 时面板内渲染 key 输入界面', async () => {
-    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(
-      JSON.stringify({ code: 'unauthorized', message: 'invalid or missing api key', data: {} }),
-      { status: 401, headers: { 'Content-Type': 'application/json' } }
-    )));
+  it('401 时面板内渲染 key 输入界面，在途并发请求晚到不抛错', async () => {
+    let resolveConfig!: (res: Response) => void;
+    const pendingConfig = new Promise<Response>(r => { resolveConfig = r; });
+
+    const fetchMock = vi.fn().mockImplementation((url: string) => {
+      if (url.endsWith('/config')) {
+        return pendingConfig;
+      }
+      return Promise.resolve(new Response(
+        JSON.stringify({ code: 'unauthorized', message: 'invalid or missing api key', data: {} }),
+        { status: 401, headers: { 'Content-Type': 'application/json' } }
+      ));
+    });
+    vi.stubGlobal('fetch', fetchMock);
 
     const el = document.createElement('tp-panel');
     document.body.appendChild(el);
@@ -57,5 +67,13 @@ describe('面板 custom element', () => {
 
     const input = el.shadowRoot!.querySelector('input[name="apiKey"]');
     expect(input).not.toBeNull();
+
+    // 另一路并发请求在子树已卸载后返回，不应抛错或破坏 key 表单
+    resolveConfig(new Response(
+      JSON.stringify({ code: 'unauthorized', message: 'invalid or missing api key', data: {} }),
+      { status: 401, headers: { 'Content-Type': 'application/json' } }
+    ));
+    await expect(flush()).resolves.toBeUndefined();
+    expect(el.shadowRoot!.querySelector('input[name="apiKey"]')).not.toBeNull();
   });
 });

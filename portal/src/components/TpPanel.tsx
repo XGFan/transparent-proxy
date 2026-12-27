@@ -1,6 +1,7 @@
 import { useCallback, useState } from 'preact/hooks';
-import { errorText } from '../lib/api/client';
+import { errorText, RulesData, RuleSetView } from '../lib/api/client';
 import { useApi } from '../lib/api/context';
+import { useConfig } from '../lib/useConfig';
 import { useStatus } from '../lib/useStatus';
 import { ProxyToggle } from './ProxyToggle';
 import { RuleSets } from './RuleSets';
@@ -8,12 +9,24 @@ import { SettingsCard } from './SettingsCard';
 
 type Notice = { text: string; type: 'success' | 'error' };
 
+function upsertRuleSet(rules: RulesData, updated: RuleSetView): RulesData {
+  const index = rules.rules.findIndex(item => item.name === updated.name);
+  const nextRules = index >= 0
+    ? rules.rules.map((item, i) => (i === index ? updated : item))
+    : [...rules.rules, updated];
+  const nextSets = rules.sets.includes(updated.name)
+    ? rules.sets
+    : [...rules.sets, updated.name];
+  return { sets: nextSets, rules: nextRules };
+}
+
 /**
  * <tp-panel> 的内容：代理开关 + 规则同步 + 系统设置 + 规则集管理。
  */
 export function TpPanel() {
   const api = useApi();
-  const { status, setStatus, loading, error, refresh } = useStatus();
+  const { status, patchStatus, loading, error, refresh } = useStatus();
+  const { config, error: configError, setConfig } = useConfig();
   const [proxyUpdating, setProxyUpdating] = useState(false);
   const [notice, setNotice] = useState<Notice | null>(null);
 
@@ -33,50 +46,56 @@ export function TpPanel() {
     setNotice(null);
     try {
       const proxy = await api.updateProxy(enabled);
-      setStatus(prev => (prev ? { ...prev, proxy } : prev));
+      patchStatus(prev => (prev ? { ...prev, proxy } : prev));
       setNotice({ text: proxy.enabled ? '透明代理已开启' : '透明代理已关闭', type: 'success' });
     } catch (err) {
       setNotice({ text: errorText(err, '切换失败'), type: 'error' });
     } finally {
       setProxyUpdating(false);
     }
-  }, [api, setStatus]);
+  }, [api, patchStatus]);
 
   const handleSyncRules = useCallback(async () => {
     setNotice(null);
     try {
-      await api.syncRules();
+      const data = await api.syncRules();
+      patchStatus(prev => (prev ? {
+        ...prev,
+        rules: {
+          sets: data.synced,
+          rules: data.results.map(item => item.rule),
+        },
+      } : prev));
       setNotice({ text: '规则同步完成', type: 'success' });
-      await refresh();
     } catch (err) {
       setNotice({ text: errorText(err, '同步失败'), type: 'error' });
     }
-  }, [api, refresh]);
+  }, [api, patchStatus]);
 
   const handleAddRule = useCallback(async (setName: string) => {
     const ip = drafts[setName];
     if (!ip) return;
     setRuleFeedback({ loading: true, error: null, success: null });
     try {
-      await api.addRule({ set: setName, ip });
+      const op = await api.addRule({ set: setName, ip });
+      patchStatus(prev => (prev ? { ...prev, rules: upsertRuleSet(prev.rules, op.rule) } : prev));
       setRuleFeedback({ loading: false, error: null, success: `已添加 ${ip} 到 ${setName}` });
       setDrafts(prev => ({ ...prev, [setName]: '' }));
-      await refresh();
     } catch (err) {
       setRuleFeedback({ loading: false, error: errorText(err, '添加失败'), success: null });
     }
-  }, [api, drafts, refresh]);
+  }, [api, drafts, patchStatus]);
 
   const handleRemoveRule = useCallback(async (setName: string, ip: string) => {
     setRuleFeedback({ loading: true, error: null, success: null });
     try {
-      await api.removeRule({ set: setName, ip });
+      const op = await api.removeRule({ set: setName, ip });
+      patchStatus(prev => (prev ? { ...prev, rules: upsertRuleSet(prev.rules, op.rule) } : prev));
       setRuleFeedback({ loading: false, error: null, success: `已从 ${setName} 移除 ${ip}` });
-      await refresh();
     } catch (err) {
       setRuleFeedback({ loading: false, error: errorText(err, '删除失败'), success: null });
     }
-  }, [api, refresh]);
+  }, [api, patchStatus]);
 
   const handleDraftChange = useCallback((setName: string, value: string) => {
     setDrafts(prev => ({ ...prev, [setName]: value }));
@@ -117,7 +136,12 @@ export function TpPanel() {
         )}
       </section>
 
-      <SettingsCard checkerStatus={status?.checker} />
+      <SettingsCard
+        checkerStatus={status?.checker}
+        config={config}
+        loadError={configError}
+        onConfigSaved={setConfig}
+      />
 
       <RuleSets
         rules={status?.rules?.rules}

@@ -7,28 +7,24 @@ type FeedbackMessage = { text: string; type: 'success' | 'error' };
 
 interface Props {
   checkerStatus?: StatusData['checker'];
+  config: EditableConfig | null;
+  loadError?: string | null;
+  onConfigSaved: (config: EditableConfig) => void;
 }
 
-export function SettingsCard({ checkerStatus }: Props) {
+export function SettingsCard({ checkerStatus, config, loadError, onConfigSaved }: Props) {
   const api = useApi();
-  const [config, setConfig] = useState<EditableConfig | null>(null);
   const [editing, setEditing] = useState(false);
-  const [draft, setDraft] = useState<EditableConfig | null>(null);
+  const [draft, setDraft] = useState<EditableConfig | null>(config);
   const [saving, setSaving] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [message, setMessage] = useState<FeedbackMessage | null>(null);
 
-  const fetchConfig = useCallback(async () => {
-    try {
-      const data = await api.getConfig();
-      setConfig(data);
-      setDraft(data);
-    } catch (err) {
-      setMessage({ text: errorText(err, '加载配置失败'), type: 'error' });
+  useEffect(() => {
+    if (!editing) {
+      setDraft(config);
     }
-  }, [api]);
-
-  useEffect(() => { fetchConfig(); }, [fetchConfig]);
+  }, [config, editing]);
 
   const handleSave = useCallback(async () => {
     if (!draft) return;
@@ -36,7 +32,7 @@ export function SettingsCard({ checkerStatus }: Props) {
     setMessage(null);
     try {
       const saved = await api.updateConfig(draft);
-      setConfig(saved);
+      onConfigSaved(saved);
       setDraft(saved);
       setEditing(false);
       setMessage({ text: '配置已保存（部分更改需重启生效）', type: 'success' });
@@ -45,7 +41,7 @@ export function SettingsCard({ checkerStatus }: Props) {
     } finally {
       setSaving(false);
     }
-  }, [api, draft]);
+  }, [api, draft, onConfigSaved]);
 
   const handleCancel = useCallback(() => {
     setDraft(config);
@@ -72,6 +68,7 @@ export function SettingsCard({ checkerStatus }: Props) {
 
   const d = editing ? draft : config;
   const badge = checkerBadge(checkerStatus);
+  const feedback = message ?? (loadError ? { text: loadError, type: 'error' as const } : null);
 
   return (
     // 区块直接排在页面上，不套外层大卡（§6）；里面的三个分组是唯一一级子卡。
@@ -94,8 +91,8 @@ export function SettingsCard({ checkerStatus }: Props) {
         </span>
       </div>
 
-      {message && (
-        <div className={`notice ${message.type === 'success' ? 'notice-ok' : 'notice-err'}`}>{message.text}</div>
+      {feedback && (
+        <div className={`notice ${feedback.type === 'success' ? 'notice-ok' : 'notice-err'}`}>{feedback.text}</div>
       )}
 
       <div className="grid-cards">
