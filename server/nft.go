@@ -46,10 +46,7 @@ type NftManager struct {
 }
 
 func NewNftManager(executor NftExecutor, files FileStore, proxyConfig ProxyConfig, statePath string) *NftManager {
-	funcMap := template.FuncMap{
-		"join": func(elems []string, sep string) string { return strings.Join(elems, sep) },
-	}
-	tmpl := template.Must(template.New("").Funcs(funcMap).ParseFS(templateFS, "templates/*.tmpl"))
+	tmpl := template.Must(template.ParseFS(templateFS, "templates/*.tmpl"))
 
 	return &NftManager{
 		exec:      executor,
@@ -250,10 +247,7 @@ func (m *NftManager) getSetJSON(setName string) (string, []string, error) {
 
 // --- Proxy Toggle ---
 
-const (
-	transparentNftPath = "/etc/transparent-proxy/transparent.nft"
-	tablePostPath      = "/usr/share/nftables.d/table-post/transparent.nft"
-)
+const tablePostPath = "/usr/share/nftables.d/table-post/transparent.nft"
 
 // ProxyEnabled reads nft chain state to determine if proxy is active.
 func (m *NftManager) ProxyEnabled() (bool, error) {
@@ -426,17 +420,6 @@ func (m *NftManager) renderTransparent() (string, error) {
 }
 
 // --- JSON Parsing (via gjson) ---
-
-func parseNftSetNames(data []byte) ([]string, error) {
-	var names []string
-	gjson.GetBytes(data, "nftables.#.set.name").ForEach(func(_, v gjson.Result) bool {
-		if v.Str != "" {
-			names = append(names, v.Str)
-		}
-		return true
-	})
-	return names, nil
-}
 
 func parseNftSetJSON(data []byte) (string, []string, error) {
 	sets := gjson.GetBytes(data, "nftables.#.set|0")

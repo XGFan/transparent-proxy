@@ -133,26 +133,6 @@ func (c *Checker) SetProxyEnabled(enabled bool) error {
 	return c.nft.DisableProxy()
 }
 
-// ProxyEnabled reads current proxy state from nft.
-func (c *Checker) ProxyEnabled() (bool, error) {
-	if c == nil || c.nft == nil {
-		return false, nil
-	}
-	return c.nft.ProxyEnabled()
-}
-
-// ProxyStatus returns "running", "stopped", or "unknown".
-func (c *Checker) ProxyStatus() string {
-	enabled, err := c.ProxyEnabled()
-	if err != nil {
-		return "unknown"
-	}
-	if enabled {
-		return "running"
-	}
-	return "stopped"
-}
-
 // UpdateConfig restarts the health check loop with new config.
 func (c *Checker) UpdateConfig(config CheckerConfig) {
 	if c == nil {

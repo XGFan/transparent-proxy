@@ -316,8 +316,7 @@ server/
 ├── auth_test.go     # 130 行
 └── templates/
     ├── proxy.nft.tmpl        # 引用 {{.SelfMark}}, {{.ForcedPort}}, {{.DefaultPort}}
-    ├── transparent.nft.tmpl  # 引用 {{.LanInterface}}
-    └── set.nft.tmpl          # set 定义模板
+    └── transparent.nft.tmpl  # 引用 {{.LanInterface}}
 ```
 
 ### 核心组件

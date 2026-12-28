@@ -231,7 +231,7 @@ func TestChecker_SetProxyEnabled(t *testing.T) {
 	checker := NewChecker(config.Checker, nft)
 
 	// Initially disabled
-	enabled, err := checker.ProxyEnabled()
+	enabled, err := nft.ProxyEnabled()
 	if err != nil {
 		t.Fatalf("ProxyEnabled: %v", err)
 	}
@@ -243,7 +243,7 @@ func TestChecker_SetProxyEnabled(t *testing.T) {
 	if err := checker.SetProxyEnabled(true); err != nil {
 		t.Fatalf("SetProxyEnabled(true): %v", err)
 	}
-	enabled, err = checker.ProxyEnabled()
+	enabled, err = nft.ProxyEnabled()
 	if err != nil {
 		t.Fatalf("ProxyEnabled after enable: %v", err)
 	}
@@ -255,7 +255,7 @@ func TestChecker_SetProxyEnabled(t *testing.T) {
 	if err := checker.SetProxyEnabled(false); err != nil {
 		t.Fatalf("SetProxyEnabled(false): %v", err)
 	}
-	enabled, err = checker.ProxyEnabled()
+	enabled, err = nft.ProxyEnabled()
 	if err != nil {
 		t.Fatalf("ProxyEnabled after disable: %v", err)
 	}
@@ -317,28 +317,6 @@ func TestChecker_UpdateConfig_RestartsLoop(t *testing.T) {
 	}
 	if checker.Status() != 0 {
 		t.Errorf("status = %d, want 0 (unknown) after config reset", checker.Status())
-	}
-}
-
-func TestChecker_ProxyStatus(t *testing.T) {
-	exec := NewMemoryNft()
-	files := NewMemoryFileStore()
-	config := BuildDefaultConfig()
-	nft := NewNftManager(exec, files, config.Proxy, filepath.Join(t.TempDir(), "nft"))
-	checker := NewChecker(config.Checker, nft)
-
-	status := checker.ProxyStatus()
-	if status != "stopped" {
-		t.Errorf("ProxyStatus = %q, want stopped", status)
-	}
-
-	exec.mu.Lock()
-	exec.proxyEnabled = true
-	exec.mu.Unlock()
-
-	status = checker.ProxyStatus()
-	if status != "running" {
-		t.Errorf("ProxyStatus = %q, want running", status)
 	}
 }
 

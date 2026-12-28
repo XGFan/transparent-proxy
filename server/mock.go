@@ -42,11 +42,6 @@ func (m *MemoryNft) Run(args ...string) ([]byte, error) {
 
 	cmd := strings.Join(args, " ")
 
-	// nft -j list sets inet fw4
-	if cmd == "-j list sets inet fw4" {
-		return m.jsonListSets(), nil
-	}
-
 	// nft -j list set inet fw4 <name>
 	if len(args) >= 6 && args[0] == "-j" && args[1] == "list" && args[2] == "set" {
 		return m.jsonListSet(args[5])
@@ -160,23 +155,6 @@ func (m *MemoryNft) applyBatch(content string) {
 			}
 		}
 	}
-}
-
-func (m *MemoryNft) jsonListSets() []byte {
-	var items []map[string]any
-	items = append(items, map[string]any{"metainfo": map[string]any{"version": "1.0"}})
-	for name, s := range m.sets {
-		items = append(items, map[string]any{
-			"set": map[string]any{
-				"name":   name,
-				"type":   s.setType,
-				"family": "inet",
-				"table":  "fw4",
-			},
-		})
-	}
-	data, _ := json.Marshal(map[string]any{"nftables": items})
-	return data
 }
 
 func (m *MemoryNft) jsonListSet(name string) ([]byte, error) {
