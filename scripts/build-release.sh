@@ -123,18 +123,6 @@ compute_sha256() {
   fi
 }
 
-# 生成 manifest
-generate_manifest() {
-  echo "生成 managed-manifest.json..."
-  
-  if [[ ! -x "${SCRIPT_DIR}/generate-manifest.sh" ]]; then
-    echo "错误: generate-manifest.sh 不可执行" >&2
-    exit 4
-  fi
-  
-  "${SCRIPT_DIR}/generate-manifest.sh" -m "${VERSION#v}"
-}
-
 # 构建前端
 build_frontend() {
   echo "构建前端..."
@@ -237,20 +225,17 @@ main() {
   rm -rf "$output_binary"
   rm -f "$output_sha256" "$legacy_archive" "${legacy_archive}.sha256"
   
-  # 1. 生成 manifest
-  generate_manifest
-  
-  # 2. 构建前端
+  # 1. 构建前端
   if [[ "$SKIP_FRONTEND" != true ]]; then
     build_frontend
   else
     echo "⚠ 跳过前端构建"
   fi
   
-  # 3. 构建后端
+  # 2. 构建后端
   build_backend "$output_binary"
   
-  # 4. UPX 压缩
+  # 3. UPX 压缩
   compress_binary "$output_binary"
   
   local sha256

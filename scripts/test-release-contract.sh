@@ -5,7 +5,6 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
 BUILD_SCRIPT="${SCRIPT_DIR}/build-release.sh"
-MANIFEST_PATH="${REPO_ROOT}/files/managed-manifest.json"
 
 usage() {
   cat <<EOF
@@ -36,22 +35,8 @@ if ! command -v file >/dev/null 2>&1; then
 fi
 
 TMP_DIR="$(mktemp -d)"
-MANIFEST_BACKUP=""
-MANIFEST_EXISTED=false
-if [[ -f "${MANIFEST_PATH}" ]]; then
-  MANIFEST_EXISTED=true
-  MANIFEST_BACKUP="$(mktemp)"
-  cp "${MANIFEST_PATH}" "${MANIFEST_BACKUP}"
-fi
 
 cleanup() {
-  if [[ "${MANIFEST_EXISTED}" == true && -n "${MANIFEST_BACKUP}" && -f "${MANIFEST_BACKUP}" ]]; then
-    cp "${MANIFEST_BACKUP}" "${MANIFEST_PATH}"
-  fi
-  if [[ "${MANIFEST_EXISTED}" != true ]]; then
-    rm -f "${MANIFEST_PATH}"
-  fi
-  rm -f "${MANIFEST_BACKUP}"
   rm -rf "${TMP_DIR}"
 }
 trap cleanup EXIT
