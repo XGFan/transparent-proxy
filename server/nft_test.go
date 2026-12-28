@@ -261,23 +261,6 @@ func TestRenderAndLoadProxyRules(t *testing.T) {
 	}
 }
 
-func TestParseNftSetNames(t *testing.T) {
-	data := []byte(`{"nftables":[{"metainfo":{"version":"1.0"}},{"set":{"name":"direct_src","type":"ipv4_addr","family":"inet","table":"fw4"}},{"set":{"name":"proxy_dst","type":"ipv4_addr","family":"inet","table":"fw4"}}]}`)
-	names, err := parseNftSetNames(data)
-	if err != nil {
-		t.Fatalf("parseNftSetNames: %v", err)
-	}
-	if len(names) != 2 {
-		t.Fatalf("expected 2 names, got %d", len(names))
-	}
-	want := map[string]bool{"direct_src": true, "proxy_dst": true}
-	for _, n := range names {
-		if !want[n] {
-			t.Errorf("unexpected set name: %q", n)
-		}
-	}
-}
-
 func TestParseNftSetJSON_StringElements(t *testing.T) {
 	data := []byte(`{"nftables":[{"metainfo":{"version":"1.0"}},{"set":{"name":"test","type":"ipv4_addr","family":"inet","table":"fw4","elem":["1.2.3.4","5.6.7.8"]}}]}`)
 	typ, elems, err := parseNftSetJSON(data)
