@@ -16,6 +16,9 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
+// maxRequestBodyBytes caps the size of JSON API request bodies (aligned with dns-switchy).
+const maxRequestBodyBytes = 1 << 20 // 1 MiB
+
 // --- Response Helpers ---
 
 type apiResponse struct {
@@ -40,6 +43,15 @@ func apiBadRequest(c *gin.Context, message string, err error) {
 	apiError(c, http.StatusBadRequest, "invalid_request", message, err)
 }
 
+func apiDecodeError(c *gin.Context, message string, err error) {
+	var maxErr *http.MaxBytesError
+	if errors.As(err, &maxErr) {
+		apiError(c, http.StatusRequestEntityTooLarge, "request_too_large", "request body too large", err)
+		return
+	}
+	apiBadRequest(c, message, err)
+}
+
 func apiServerError(c *gin.Context, message string, err error) {
 	apiError(c, http.StatusInternalServerError, "internal_error", message, err)
 }
@@ -51,10 +63,14 @@ func nonNil(v any) any {
 	return v
 }
 
-func decodeJSON(req *http.Request, out any) error {
+func decodeJSON(w http.ResponseWriter, req *http.Request, out any) error {
 	if req == nil || req.Body == nil {
 		return errors.New("request body is required")
 	}
+	if req.ContentLength > maxRequestBodyBytes {
+		return &http.MaxBytesError{Limit: maxRequestBodyBytes}
+	}
+	req.Body = http.MaxBytesReader(w, req.Body, maxRequestBodyBytes)
 	decoder := json.NewDecoder(req.Body)
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(out); err != nil {
@@ -146,8 +162,8 @@ func handleConfigGet(c *gin.Context, app *App) {
 
 func handleConfigUpdate(c *gin.Context, app *App) {
 	var req editableConfig
-	if err := decodeJSON(c.Request, &req); err != nil {
-		apiBadRequest(c, "invalid config", err)
+	if err := decodeJSON(c.Writer, c.Request, &req); err != nil {
+		apiDecodeError(c, "invalid config", err)
 		return
 	}
 
@@ -206,8 +222,8 @@ func handleCheckerUpdate(c *gin.Context, app *App) {
 		FailureThreshold int    `json:"failure_threshold"`
 		Interval         string `json:"interval"`
 	}
-	if err := decodeJSON(c.Request, &req); err != nil {
-		apiBadRequest(c, "invalid checker config", err)
+	if err := decodeJSON(c.Writer, c.Request, &req); err != nil {
+		apiDecodeError(c, "invalid checker config", err)
 		return
 	}
 
@@ -245,8 +261,8 @@ func handleProxyUpdate(c *gin.Context, app *App) {
 	var req struct {
 		Enabled *bool `json:"enabled"`
 	}
-	if err := decodeJSON(c.Request, &req); err != nil {
-		apiBadRequest(c, "invalid proxy payload", err)
+	if err := decodeJSON(c.Writer, c.Request, &req); err != nil {
+		apiDecodeError(c, "invalid proxy payload", err)
 		return
 	}
 	if req.Enabled == nil {
@@ -275,8 +291,8 @@ func handleRuleAdd(c *gin.Context, app *App) {
 		IP  string `json:"ip"`
 		Set string `json:"set"`
 	}
-	if err := decodeJSON(c.Request, &req); err != nil {
-		apiBadRequest(c, "invalid payload", err)
+	if err := decodeJSON(c.Writer, c.Request, &req); err != nil {
+		apiDecodeError(c, "invalid payload", err)
 		return
 	}
 	ip, set, err := validateRuleRequest(req.IP, req.Set, app.Config())
@@ -298,8 +314,8 @@ func handleRuleRemove(c *gin.Context, app *App) {
 		IP  string `json:"ip"`
 		Set string `json:"set"`
 	}
-	if err := decodeJSON(c.Request, &req); err != nil {
-		apiBadRequest(c, "invalid payload", err)
+	if err := decodeJSON(c.Writer, c.Request, &req); err != nil {
+		apiDecodeError(c, "invalid payload", err)
 		return
 	}
 	ip, set, err := validateRuleRequest(req.IP, req.Set, app.Config())

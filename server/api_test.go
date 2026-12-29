@@ -623,3 +623,151 @@ func TestAPI_PutConfig_LanInterfaceValidation(t *testing.T) {
 		})
 	}
 }
+
+func TestAPI_RequestBodyLimit_RejectsOversizedAcrossWriteEndpoints(t *testing.T) {
+	endpoints := []struct {
+		name    string
+		method  string
+		path    string
+		payload string
+	}{
+		{
+			name:   "put_config",
+			method: "PUT",
+			path:   "/api/config",
+			payload: `{"listen":":1444","proxy":{"lan_interface":"br-lan","default_port":1081,"forced_port":1082,"self_mark":255},` +
+				`"checker":{"enabled":false,"method":"HEAD","url":"http://www.google.com","timeout":"10s","interval":"30s","failure_threshold":3},` +
+				`"chnroute":{"auto_refresh":true,"refresh_interval":"168h"}}`,
+		},
+		{
+			name:    "put_checker",
+			method:  "PUT",
+			path:    "/api/checker",
+			payload: `{"enabled":true,"method":"HEAD","url":"http://example.com","host":"example.com","timeout":"5s","failure_threshold":3,"interval":"30s"}`,
+		},
+		{
+			name:    "put_proxy",
+			method:  "PUT",
+			path:    "/api/proxy",
+			payload: `{"enabled":true}`,
+		},
+		{
+			name:    "post_rules_add",
+			method:  "POST",
+			path:    "/api/rules/add",
+			payload: `{"ip":"192.0.2.1","set":"direct_src"}`,
+		},
+		{
+			name:    "post_rules_remove",
+			method:  "POST",
+			path:    "/api/rules/remove",
+			payload: `{"ip":"192.0.2.1","set":"direct_src"}`,
+		},
+	}
+
+	padding := strings.Repeat(" ", maxRequestBodyBytes+1)
+	giantField := `{"ip":"` + strings.Repeat("a", maxRequestBodyBytes+1) + `","set":"direct_src"}`
+
+	for _, ep := range endpoints {
+		for _, tc := range []struct {
+			name    string
+			body    string
+			chunked bool
+		}{
+			{name: "whitespace_padded_known_length", body: padding + ep.payload, chunked: false},
+			{name: "whitespace_padded_chunked", body: padding + ep.payload, chunked: true},
+			{name: "giant_string_chunked", body: giantField, chunked: true},
+		} {
+			t.Run(ep.name+"/"+tc.name, func(t *testing.T) {
+				app := testApp(t)
+				if err := app.nft.EnsureSetsExist(app.Config().Nft.Sets); err != nil {
+					t.Fatalf("EnsureSetsExist: %v", err)
+				}
+				router := testRouter(app)
+
+				req := httptest.NewRequest(ep.method, ep.path, strings.NewReader(tc.body))
+				req.Header.Set("Content-Type", "application/json")
+				if tc.chunked {
+					req.ContentLength = -1
+				}
+				w := httptest.NewRecorder()
+				router.ServeHTTP(w, req)
+
+				if w.Code != http.StatusRequestEntityTooLarge {
+					t.Fatalf("status code = %d, want 413\nbody: %s", w.Code, w.Body.String())
+				}
+				resp := parseResponse(t, w)
+				if resp.Code != "request_too_large" {
+					t.Errorf("code = %q, want request_too_large", resp.Code)
+				}
+				if resp.Message != "request body too large" {
+					t.Errorf("message = %q, want %q", resp.Message, "request body too large")
+				}
+				if w.Body.Len() > 512 {
+					t.Errorf("response body unexpectedly large (%d bytes); must not echo client input", w.Body.Len())
+				}
+			})
+		}
+	}
+}
+
+func TestAPI_RequestBodyLimit_ExactBoundaryAndValidationPreserved(t *testing.T) {
+	app := testApp(t)
+	if err := app.nft.EnsureSetsExist(app.Config().Nft.Sets); err != nil {
+		t.Fatalf("EnsureSetsExist: %v", err)
+	}
+	router := testRouter(app)
+
+	validPayload := `{"ip":"192.0.2.10","set":"direct_src"}`
+
+	t.Run("exactly_at_limit_succeeds", func(t *testing.T) {
+		body := strings.Repeat(" ", maxRequestBodyBytes-len(validPayload)) + validPayload
+		if len(body) != maxRequestBodyBytes {
+			t.Fatalf("body len = %d, want %d", len(body), maxRequestBodyBytes)
+		}
+		req := httptest.NewRequest("POST", "/api/rules/add", strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		req.ContentLength = -1
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, req)
+
+		if w.Code != http.StatusOK {
+			t.Fatalf("status code = %d, want 200\nbody: %s", w.Code, w.Body.String())
+		}
+		resp := parseResponse(t, w)
+		if resp.Code != "ok" {
+			t.Errorf("code = %q, want ok", resp.Code)
+		}
+	})
+
+	t.Run("one_byte_over_limit_rejected", func(t *testing.T) {
+		body := strings.Repeat(" ", maxRequestBodyBytes-len(validPayload)+1) + validPayload
+		if len(body) != maxRequestBodyBytes+1 {
+			t.Fatalf("body len = %d, want %d", len(body), maxRequestBodyBytes+1)
+		}
+		req := httptest.NewRequest("POST", "/api/rules/add", strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		req.ContentLength = -1
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, req)
+
+		if w.Code != http.StatusRequestEntityTooLarge {
+			t.Fatalf("status code = %d, want 413\nbody: %s", w.Code, w.Body.String())
+		}
+		resp := parseResponse(t, w)
+		if resp.Code != "request_too_large" {
+			t.Errorf("code = %q, want request_too_large", resp.Code)
+		}
+	})
+
+	t.Run("unknown_field_still_returns_400", func(t *testing.T) {
+		w := doRequest(router, "POST", "/api/rules/add", `{"ip":"192.0.2.10","set":"direct_src","extra":true}`)
+		if w.Code != http.StatusBadRequest {
+			t.Fatalf("status code = %d, want 400\nbody: %s", w.Code, w.Body.String())
+		}
+		resp := parseResponse(t, w)
+		if resp.Code != "invalid_request" {
+			t.Errorf("code = %q, want invalid_request", resp.Code)
+		}
+	})
+}
