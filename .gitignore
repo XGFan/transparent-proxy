@@ -15,3 +15,4 @@ portal/tsconfig.tsbuildinfo
 dist/
 # 前端构建产物（portal npm run build 生成，go embed 时需存在）
 server/web/panel.js
+server/transparent-proxy
