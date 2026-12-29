@@ -129,18 +129,14 @@ dist/ipk/<version>/
 
 位于 `scripts/openwrt-vm/`，用于在 OpenWrt VM 中运行测试。
 
-详见 `docs/openwrt-vm-testing.md`。
+详见 `docs/vm-testing.md`。
 
 ### test-all.sh
 
 运行完整测试套件。
 
 ```bash
-# PR 阻塞层测试
-bash scripts/openwrt-vm/test-all.sh --tier blocking
-
-# 完整回归测试
-bash scripts/openwrt-vm/test-all.sh --tier regression
+bash scripts/openwrt-vm/test-all.sh
 ```
 
 ### deploy.sh
@@ -176,8 +172,8 @@ cd server && go test ./...
 # 前端测试
 cd portal && npm run test:component
 
-# 阻塞层 E2E 测试
-bash scripts/openwrt-vm/test-all.sh --tier blocking
+# VM 平台集成测试
+bash scripts/openwrt-vm/test-all.sh
 ```
 
 ### 发布构建
