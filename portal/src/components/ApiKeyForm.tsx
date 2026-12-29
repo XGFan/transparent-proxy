@@ -12,6 +12,8 @@ export function ApiKeyForm({ onSubmit }: Props) {
   return (
     <article className="tp-authgate">
       <header>需要 API Key</header>
+      {/* 已经存过 key 还走到这里，说明它被拒绝了 */}
+      {getApiKey() && <div className="notice notice-err">API Key 不正确</div>}
       <form
         onSubmit={e => {
           e.preventDefault();

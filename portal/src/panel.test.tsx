@@ -55,7 +55,15 @@ describe('面板 custom element', () => {
     document.body.appendChild(el);
     await flush();
 
-    const input = el.shadowRoot!.querySelector('input[name="apiKey"]');
+    const input = el.shadowRoot!.querySelector<HTMLInputElement>('input[name="apiKey"]')!;
     expect(input).not.toBeNull();
+    expect(el.shadowRoot!.querySelector('.notice-err')).toBeNull();
+
+    input.value = 'wrong';
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    await flush();
+    el.shadowRoot!.querySelector<HTMLButtonElement>('button[type="submit"]')!.click();
+    await flush();
+    expect(el.shadowRoot!.querySelector('.notice-err')?.textContent).toBe('API Key 不正确');
   });
 });
