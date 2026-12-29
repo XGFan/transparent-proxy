@@ -5,21 +5,13 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 CALLER_OPENWRT_IMAGE_RAW="${OPENWRT_IMAGE:-}"
 source "${SCRIPT_DIR}/env.sh"
+source "${SCRIPT_DIR}/lib/core.sh"
 
 QEMU_BIN_CANDIDATE="${QEMU_BIN:-qemu-system-aarch64}"
 QEMU_IMG_BIN="${QEMU_IMG_BIN:-qemu-img}"
 BOOT_TIMEOUT_SECONDS="${BOOT_TIMEOUT_SECONDS:-20}"
 
 SERIAL_LOG_PATH="${OPENWRT_VM_LOG_DIR}/serial-$(date +%Y%m%d-%H%M%S).log"
-
-resolve_abs_path() {
-  local path="$1"
-  if [[ "${path}" == /* ]]; then
-    printf '%s\n' "${path}"
-  else
-    printf '%s\n' "${PWD}/${path}"
-  fi
-}
 
 create_overlay_from_base() {
   local qemu_img_bin="$1"
@@ -46,20 +38,6 @@ PY
   printf 'overlay 创建完成: %s\n' "${overlay_path}"
   printf 'backing file: %s\n' "${base_abs}"
   printf '可验证命令: qemu-img info --backing-chain "%s"\n' "${overlay_path}"
-}
-
-resolve_command() {
-  local cmd="$1"
-
-  if [[ "${cmd}" == */* ]]; then
-    if [[ -x "${cmd}" ]]; then
-      printf '%s\n' "${cmd}"
-      return 0
-    fi
-    return 1
-  fi
-
-  command -v "${cmd}"
 }
 
 require_port_free() {

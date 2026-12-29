@@ -4,6 +4,9 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "${SCRIPT_DIR}/env.sh"
+source "${SCRIPT_DIR}/lib/core.sh"
+source "${SCRIPT_DIR}/lib/ssh.sh"
+configure_logging 'hotplug' 'stdout'
 
 SSH_BIN="${SSH_BIN:-ssh}"
 CURL_BIN="${CURL_BIN:-curl}"
@@ -14,7 +17,6 @@ mkdir -p "${OPENWRT_VM_LOG_DIR}" "${OPENWRT_VM_RUN_DIR}"
 exec > >(tee -a "${LOG_FILE}") 2>&1
 
 declare -a TMP_FILES=()
-SSH_BASE=()
 CAPTURE_RC=0
 CAPTURE_STDOUT_FILE=""
 CAPTURE_STDERR_FILE=""
@@ -42,27 +44,6 @@ cleanup() {
 }
 trap cleanup EXIT
 
-log() {
-  printf '[hotplug] %s\n' "$*"
-}
-
-fail() {
-  printf '[hotplug][ERROR] %s\n' "$*" >&2
-  exit 1
-}
-
-resolve_command() {
-  local cmd="$1"
-
-  if [[ "${cmd}" == */* ]]; then
-    [[ -x "${cmd}" ]] || return 1
-    printf '%s\n' "${cmd}"
-    return 0
-  fi
-
-  command -v "${cmd}"
-}
-
 prepare_tools() {
   SSH_BIN="$(resolve_command "${SSH_BIN}")" || fail "缺少 ssh 可执行文件: ${SSH_BIN}"
   CURL_BIN="$(resolve_command "${CURL_BIN}")" || fail "缺少 curl 可执行文件: ${CURL_BIN}"
@@ -70,20 +51,7 @@ prepare_tools() {
 
   [[ -f "${OPENWRT_TEST_KEY_PATH}" ]] || fail "测试 SSH 私钥不存在: ${OPENWRT_TEST_KEY_PATH}"
 
-  SSH_BASE=(
-    "${SSH_BIN}"
-    -o StrictHostKeyChecking=no
-    -o UserKnownHostsFile=/dev/null
-    -o ConnectTimeout=5
-    -o BatchMode=yes
-    -i "${OPENWRT_TEST_KEY_PATH}"
-    -p "${SSH_PORT}"
-    "root@${QEMU_HOST}"
-  )
-}
-
-run_ssh() {
-  "${SSH_BASE[@]}" "$@"
+  build_ssh_base "${SSH_BIN}"
 }
 
 run_ssh_script() {

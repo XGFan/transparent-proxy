@@ -4,6 +4,9 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "${SCRIPT_DIR}/env.sh"
+source "${SCRIPT_DIR}/lib/core.sh"
+source "${SCRIPT_DIR}/lib/ssh.sh"
+configure_logging 'test-common' 'stderr'
 
 SSH_BIN="${SSH_BIN:-ssh}"
 EVIDENCE_DIR="${OPENWRT_VM_REPO_ROOT}/.sisyphus/evidence"
@@ -12,7 +15,6 @@ GUEST_CONFIG="${OPENWRT_GUEST_CONFIG}"
 GUEST_INITD="${OPENWRT_GUEST_INITD}"
 EXPECTED_SERVICE_COMMAND="/usr/bin/transparent-proxy -c ${GUEST_CONFIG}"
 
-SSH_BASE=()
 ARTIFACT_HOOK_ENABLED=0
 
 cleanup() {
@@ -34,27 +36,6 @@ cleanup() {
 }
 trap cleanup EXIT
 
-log() {
-  printf '[test-common] %s\n' "$*" >&2
-}
-
-fail() {
-  printf '[test-common][ERROR] %s\n' "$*" >&2
-  exit 1
-}
-
-resolve_command() {
-  local cmd="$1"
-
-  if [[ "${cmd}" == */* ]]; then
-    [[ -x "${cmd}" ]] || return 1
-    printf '%s\n' "${cmd}"
-    return 0
-  fi
-
-  command -v "${cmd}"
-}
-
 prepare_directories() {
   mkdir -p \
     "${OPENWRT_VM_WORK_DIR}" \
@@ -69,20 +50,7 @@ prepare_ssh() {
   SSH_BIN="$(resolve_command "${SSH_BIN}")" || fail "缺少 ssh 可执行文件: ${SSH_BIN}"
   [[ -f "${OPENWRT_TEST_KEY_PATH}" ]] || fail "测试 SSH 私钥不存在: ${OPENWRT_TEST_KEY_PATH}"
 
-  SSH_BASE=(
-    "${SSH_BIN}"
-    -o StrictHostKeyChecking=no
-    -o UserKnownHostsFile=/dev/null
-    -o ConnectTimeout=5
-    -o BatchMode=yes
-    -i "${OPENWRT_TEST_KEY_PATH}"
-    -p "${SSH_PORT}"
-    "root@${QEMU_HOST}"
-  )
-}
-
-run_ssh() {
-  "${SSH_BASE[@]}" "$@"
+  build_ssh_base "${SSH_BIN}"
 }
 
 vm_pid_running() {

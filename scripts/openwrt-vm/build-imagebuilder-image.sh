@@ -4,6 +4,7 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "${SCRIPT_DIR}/env.sh"
+source "${SCRIPT_DIR}/lib/core.sh"
 
 DOCKER_BIN="${DOCKER_BIN:-docker}"
 SSH_KEYGEN_BIN="${SSH_KEYGEN_BIN:-ssh-keygen}"
@@ -22,20 +23,6 @@ IMAGEBUILDER_ARCHIVE_PATH="${IMAGEBUILDER_BASE_DIR}/${IMAGEBUILDER_ARCHIVE}"
 OUT_DIR="${OPENWRT_VM_WORK_DIR}/out"
 OUT_IMAGE_GZ="${OUT_DIR}/openwrt-vm-ci.img.gz"
 OUT_IMAGE_RAW="${OUT_DIR}/openwrt-vm-ci.img"
-
-resolve_command() {
-  local cmd="$1"
-
-  if [[ "${cmd}" == */* ]]; then
-    if [[ -x "${cmd}" ]]; then
-      printf '%s\n' "${cmd}"
-      return 0
-    fi
-    return 1
-  fi
-
-  command -v "${cmd}"
-}
 
 ensure_test_key() {
   mkdir -p "${OPENWRT_VM_KEYS_DIR}"

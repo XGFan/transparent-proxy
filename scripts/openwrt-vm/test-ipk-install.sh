@@ -4,6 +4,11 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "${SCRIPT_DIR}/env.sh"
+source "${SCRIPT_DIR}/lib/core.sh"
+source "${SCRIPT_DIR}/lib/ssh.sh"
+source "${SCRIPT_DIR}/lib/luci.sh"
+source "${SCRIPT_DIR}/lib/guest-opkg.sh"
+configure_logging 'test-ipk-install' 'stderr'
 
 CURL_BIN="${CURL_BIN:-curl}"
 SSH_BIN="${SSH_BIN:-ssh}"
@@ -25,18 +30,6 @@ EVIDENCE_DIR="${OPENWRT_VM_REPO_ROOT}/.sisyphus/evidence"
 EVIDENCE_FILE="${EVIDENCE_DIR}/task-10-service-only.txt"
 ROUTE_PATH="/cgi-bin/luci/admin/services/transparent-proxy"
 FALLBACK_ENV_FILE="${OPENWRT_VM_WORK_DIR}/luci-probe.env"
-
-SSH_BASE=()
-SCP_BASE=()
-
-log() {
-  printf '[test-ipk-install] %s\n' "$*" >&2
-}
-
-fail() {
-  printf '[test-ipk-install][ERROR] %s\n' "$*" >&2
-  exit 1
-}
 
 usage() {
   cat <<'EOF'
@@ -96,18 +89,6 @@ parse_args() {
   (( SERVICE_ONLY == 1 )) || fail '当前 Task 10 仅支持 --service-only 模式'
 }
 
-resolve_command() {
-  local cmd="$1"
-
-  if [[ "${cmd}" == */* ]]; then
-    [[ -x "${cmd}" ]] || return 1
-    printf '%s\n' "${cmd}"
-    return 0
-  fi
-
-  command -v "${cmd}"
-}
-
 prepare_tools() {
   CURL_BIN="$(resolve_command "${CURL_BIN}")" || fail "缺少 curl 可执行文件: ${CURL_BIN}"
   SSH_BIN="$(resolve_command "${SSH_BIN}")" || fail "缺少 ssh 可执行文件: ${SSH_BIN}"
@@ -118,41 +99,8 @@ prepare_tools() {
   mkdir -p "${OPENWRT_VM_RUN_DIR}" "${OPENWRT_VM_LOG_DIR}" "${EVIDENCE_DIR}"
   TMP_DIR="$(mktemp -d "${OPENWRT_VM_RUN_DIR}/task10-service-only.XXXXXX")"
 
-  SSH_BASE=(
-    "${SSH_BIN}"
-    -o StrictHostKeyChecking=no
-    -o UserKnownHostsFile=/dev/null
-    -o ConnectTimeout=5
-    -o BatchMode=yes
-    -i "${OPENWRT_TEST_KEY_PATH}"
-    -p "${SSH_PORT}"
-    "root@${QEMU_HOST}"
-  )
-
-  SCP_BASE=(
-    "${SCP_BIN}"
-    -O
-    -o StrictHostKeyChecking=no
-    -o UserKnownHostsFile=/dev/null
-    -o ConnectTimeout=5
-    -o BatchMode=yes
-    -i "${OPENWRT_TEST_KEY_PATH}"
-    -P "${SSH_PORT}"
-  )
-}
-
-run_ssh() {
-  "${SSH_BASE[@]}" "$@"
-}
-
-run_scp() {
-  "${SCP_BASE[@]}" "$@"
-}
-
-assert_fallback_branch_locked() {
-  [[ -f "${FALLBACK_ENV_FILE}" ]] || fail "缺少 fallback 真值文件: ${FALLBACK_ENV_FILE}"
-  source "${FALLBACK_ENV_FILE}"
-  [[ "${SAME_ORIGIN_SUPPORTED:-}" == '0' ]] || fail "当前分支并非 fallback-only：SAME_ORIGIN_SUPPORTED=${SAME_ORIGIN_SUPPORTED:-<empty>}"
+  build_ssh_base "${SSH_BIN}"
+  build_scp_base "${SCP_BIN}"
 }
 
 build_service_ipk() {
@@ -170,77 +118,6 @@ build_service_ipk() {
   shopt -u nullglob
   [[ ${#matches[@]} -eq 1 ]] || fail "service ipk 数量异常，期望 1 个，实际 ${#matches[@]}"
   SERVICE_IPK="${matches[0]}"
-}
-
-wait_for_api_ready() {
-  local url="${TP_API_BASE_URL}/api/status"
-  local body_file="${TMP_DIR}/api-status.body"
-  local status=''
-  local attempt
-
-  for attempt in $(seq 1 30); do
-    status="$(${CURL_BIN} -sS -o "${body_file}" -w '%{http_code}' --connect-timeout 2 --max-time 5 "${url}" || true)"
-    if [[ "${status}" == '200' ]]; then
-      printf '%s\n' "${status}"
-      return 0
-    fi
-    sleep 1
-  done
-
-  fail "service health check 失败: ${url} 最终状态 ${status:-<empty>}"
-}
-
-start_luci_tunnel() {
-  LUCI_TUNNEL_PORT="$(${PYTHON_BIN} - <<'PY'
-import socket
-
-sock = socket.socket()
-sock.bind(('127.0.0.1', 0))
-print(sock.getsockname()[1])
-sock.close()
-PY
-)"
-
-  "${SSH_BASE[@]}" -N -L "127.0.0.1:${LUCI_TUNNEL_PORT}:127.0.0.1:80" >/dev/null 2>&1 &
-  TUNNEL_PID="$!"
-
-  local tunnel_url="http://127.0.0.1:${LUCI_TUNNEL_PORT}/cgi-bin/luci"
-  local attempt
-  for attempt in $(seq 1 20); do
-    if ! kill -0 "${TUNNEL_PID}" >/dev/null 2>&1; then
-      break
-    fi
-    if "${CURL_BIN}" -sS -o /dev/null --connect-timeout 1 --max-time 2 "${tunnel_url}" >/dev/null 2>&1; then
-      return 0
-    fi
-    sleep 1
-  done
-
-  fail "无法建立 LuCI tunnel: ${tunnel_url}"
-}
-
-extract_auth_cookie() {
-  local header_file="$1"
-
-  "${PYTHON_BIN}" - "${header_file}" <<'PY'
-import pathlib
-import sys
-
-header_path = pathlib.Path(sys.argv[1])
-candidate = ''
-
-for line in header_path.read_text(encoding='utf-8', errors='ignore').splitlines():
-    if not line.lower().startswith('set-cookie:'):
-        continue
-    cookie = line.split(':', 1)[1].strip().split(';', 1)[0].strip()
-    if cookie.startswith('sysauth_http='):
-        print(cookie)
-        raise SystemExit(0)
-    if cookie.startswith('sysauth=') and not candidate:
-        candidate = cookie
-
-print(candidate)
-PY
 }
 
 probe_route_without_luci_package() {
@@ -289,7 +166,8 @@ install_service_only_package() {
   run_ssh "rm -rf '${GUEST_STAGE}' && mkdir -p '${GUEST_STAGE}'"
   run_scp "${SERVICE_IPK}" "root@${QEMU_HOST}:${GUEST_STAGE}/service.ipk"
 
-  run_ssh sh -s -- "${GUEST_STAGE}" "${OPENWRT_GUEST_SERVER}" "${OPENWRT_GUEST_CONFIG}" "${OPENWRT_GUEST_INITD}" > "${EVIDENCE_FILE}" <<'EOF'
+  {
+    cat <<'EOF'
 set -eu
 
 guest_stage="$1"
@@ -298,62 +176,26 @@ guest_config="$3"
 guest_initd="$4"
 expected_service_command="/usr/bin/transparent-proxy -c /etc/transparent-proxy/config.yaml"
 
-remove_package() {
-  package_name="$1"
-  opkg remove "${package_name}" >/dev/null 2>&1 || true
-  rm -f /usr/lib/opkg/info/${package_name}.*
-}
-
-reset_guest_layout() {
-  if [ -x /etc/init.d/transparent-proxy ]; then
-    /etc/init.d/transparent-proxy stop >/dev/null 2>&1 || true
-    /etc/init.d/transparent-proxy disable >/dev/null 2>&1 || true
-  fi
-
-  killall server >/dev/null 2>&1 || true
-  killall -9 server >/dev/null 2>&1 || true
-
-  remove_package transparent-proxy
-  remove_package luci-app-transparent-proxy
-
-  if [ -f /usr/lib/opkg/status ]; then
-    status_tmp="/usr/lib/opkg/status.task10.reset.$$"
-    awk -v RS='' -v ORS='\n\n' '\
-$0 !~ /^Package: transparent-proxy(\n|$)/ && \
-$0 !~ /^Package: luci-app-transparent-proxy(\n|$)/\
-' /usr/lib/opkg/status > "${status_tmp}"
-    mv "${status_tmp}" /usr/lib/opkg/status
-  fi
-
-  for path in \
-    /usr/share/luci/menu.d/transparent-proxy.json \
-    /usr/share/rpcd/acl.d/luci-app-transparent-proxy.json \
-    /www/luci-static/resources/view/transparent-proxy/index.js \
-    /etc/init.d/transparent-proxy \
-    /etc/hotplug.d/iface/80-ifup-wan \
-    /usr/share/transparent-proxy/policy-route.sh \
-    /etc/nftables.d/direct_dst.nft \
-    /etc/nftables.d/direct_src.nft \
-    /etc/nftables.d/proxy.nft \
-    /etc/nftables.d/proxy_dst.nft \
-    /etc/nftables.d/proxy_src.nft \
-    /etc/nftables.d/reserved_ip.nft \
-    /etc/nftables.d/v6block.nft \
-    /etc/transparent-proxy/config.yaml \
-    /usr/share/nftables.d/table-post/transparent.nft \
-    /etc/transparent-proxy/state/managed-records.json \
-    /var/run/transparent-proxy.pid
-  do
-    rm -f "${path}"
-  done
-
-  rm -f /tmp/luci-indexcache.*
-  rm -rf /tmp/luci-modulecache/
-  rmdir /www/luci-static/resources/view/transparent-proxy >/dev/null 2>&1 || true
-  rmdir /www/luci-static/resources/view >/dev/null 2>&1 || true
-  rmdir /etc/transparent-proxy/state >/dev/null 2>&1 || true
-  rmdir /etc/transparent-proxy >/dev/null 2>&1 || true
-}
+EOF
+    emit_guest_reset_layout_helper 'task10.reset' 1 1 \
+      /usr/share/luci/menu.d/transparent-proxy.json \
+      /usr/share/rpcd/acl.d/luci-app-transparent-proxy.json \
+      /www/luci-static/resources/view/transparent-proxy/index.js \
+      /etc/init.d/transparent-proxy \
+      /etc/hotplug.d/iface/80-ifup-wan \
+      /usr/share/transparent-proxy/policy-route.sh \
+      /etc/nftables.d/direct_dst.nft \
+      /etc/nftables.d/direct_src.nft \
+      /etc/nftables.d/proxy.nft \
+      /etc/nftables.d/proxy_dst.nft \
+      /etc/nftables.d/proxy_src.nft \
+      /etc/nftables.d/reserved_ip.nft \
+      /etc/nftables.d/v6block.nft \
+      /etc/transparent-proxy/config.yaml \
+      /usr/share/nftables.d/table-post/transparent.nft \
+      /etc/transparent-proxy/state/managed-records.json \
+      /var/run/transparent-proxy.pid
+    cat <<'EOF'
 
 assert_service_only_result() {
   test -x /usr/bin/transparent-proxy
@@ -412,6 +254,7 @@ printf 'running=%s\n' "$("${guest_initd}" running >/dev/null 2>&1 && printf yes 
 printf '\n== explicit result ==\n'
 printf 'service-only-mode: passed without LuCI package\n'
 EOF
+  } | run_ssh sh -s -- "${GUEST_STAGE}" "${OPENWRT_GUEST_SERVER}" "${OPENWRT_GUEST_CONFIG}" "${OPENWRT_GUEST_INITD}" > "${EVIDENCE_FILE}"
 }
 
 main() {

@@ -4,6 +4,10 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "${SCRIPT_DIR}/env.sh"
+source "${SCRIPT_DIR}/lib/core.sh"
+source "${SCRIPT_DIR}/lib/ssh.sh"
+source "${SCRIPT_DIR}/lib/guest-opkg.sh"
+configure_logging 'service-ipk-lifecycle' 'stderr'
 
 SSH_BIN="${SSH_BIN:-ssh}"
 SCP_BIN="${SCP_BIN:-scp}"
@@ -13,18 +17,7 @@ UPGRADE_IPK=""
 INSTALL_EVIDENCE="${OPENWRT_VM_REPO_ROOT}/.sisyphus/evidence/task-7-service-lifecycle-install.txt"
 UPGRADE_EVIDENCE="${OPENWRT_VM_REPO_ROOT}/.sisyphus/evidence/task-7-service-lifecycle-upgrade.txt"
 
-SSH_BASE=()
-SCP_BASE=()
 TMP_DIRS=()
-
-log() {
-  printf '[service-ipk-lifecycle] %s\n' "$*" >&2
-}
-
-fail() {
-  printf '[service-ipk-lifecycle][ERROR] %s\n' "$*" >&2
-  exit 1
-}
 
 cleanup() {
   local dir
@@ -44,108 +37,18 @@ Usage: bash scripts/openwrt-vm/test-service-ipk-lifecycle.sh \
 EOF
 }
 
-resolve_abs_path() {
-  local path="$1"
-  if [[ "${path}" == /* ]]; then
-    printf '%s\n' "${path}"
-  else
-    printf '%s\n' "${PWD}/${path}"
-  fi
-}
-
-resolve_command() {
-  local cmd="$1"
-
-  if [[ "${cmd}" == */* ]]; then
-    [[ -x "${cmd}" ]] || return 1
-    printf '%s\n' "${cmd}"
-    return 0
-  fi
-
-  command -v "${cmd}"
-}
-
 prepare_ssh() {
   SSH_BIN="$(resolve_command "${SSH_BIN}")" || fail "缺少 ssh 可执行文件: ${SSH_BIN}"
   SCP_BIN="$(resolve_command "${SCP_BIN}")" || fail "缺少 scp 可执行文件: ${SCP_BIN}"
   [[ -f "${OPENWRT_TEST_KEY_PATH}" ]] || fail "测试 SSH 私钥不存在: ${OPENWRT_TEST_KEY_PATH}"
 
-  SSH_BASE=(
-    "${SSH_BIN}"
-    -o StrictHostKeyChecking=no
-    -o UserKnownHostsFile=/dev/null
-    -o ConnectTimeout=5
-    -o BatchMode=yes
-    -i "${OPENWRT_TEST_KEY_PATH}"
-    -p "${SSH_PORT}"
-    "root@${QEMU_HOST}"
-  )
-
-  SCP_BASE=(
-    "${SCP_BIN}"
-    -O
-    -o StrictHostKeyChecking=no
-    -o UserKnownHostsFile=/dev/null
-    -o ConnectTimeout=5
-    -o BatchMode=yes
-    -i "${OPENWRT_TEST_KEY_PATH}"
-    -P "${SSH_PORT}"
-  )
-}
-
-run_ssh() {
-  "${SSH_BASE[@]}" "$@"
-}
-
-run_scp() {
-  "${SCP_BASE[@]}" "$@"
+  build_ssh_base "${SSH_BIN}"
+  build_scp_base "${SCP_BIN}"
 }
 
 ensure_parent_dir() {
   local path="$1"
   mkdir -p "$(dirname "${path}")"
-}
-
-build_feed() {
-  local ipk_path="$1"
-  local output_dir="$2"
-  local filename packages_path control_dir size checksum
-
-  filename="$(basename "${ipk_path}")"
-  packages_path="${output_dir}/Packages"
-  control_dir="$(mktemp -d "${output_dir}/control.XXXXXX")"
-  TMP_DIRS+=("${control_dir}")
-
-  cp "${ipk_path}" "${output_dir}/${filename}"
-  python3 - "${ipk_path}" "${control_dir}/control.tar.gz" <<'PY'
-import pathlib
-import sys
-import tarfile
-
-ipk_path = pathlib.Path(sys.argv[1])
-output_path = pathlib.Path(sys.argv[2])
-
-with tarfile.open(ipk_path, 'r:gz') as outer:
-    member = outer.extractfile('./control.tar.gz') or outer.extractfile('control.tar.gz')
-    if member is None:
-        raise SystemExit('control.tar.gz not found in ipk')
-    output_path.write_bytes(member.read())
-PY
-  tar -xzf "${control_dir}/control.tar.gz" -C "${control_dir}"
-
-  size="$(wc -c < "${ipk_path}" | tr -d ' ')"
-  if command -v sha256sum >/dev/null 2>&1; then
-    checksum="$(sha256sum "${ipk_path}" | awk '{print $1}')"
-  else
-    checksum="$(shasum -a 256 "${ipk_path}" | awk '{print $1}')"
-  fi
-
-  {
-    cat "${control_dir}/control"
-    printf 'Filename: %s\n' "${filename}"
-    printf 'Size: %s\n' "${size}"
-    printf 'SHA256sum: %s\n\n' "${checksum}"
-  } > "${packages_path}"
 }
 
 while [[ $# -gt 0 ]]; do
@@ -191,7 +94,7 @@ bash "${SCRIPT_DIR}/test-common.sh" --ensure-vm-ready
 
 host_feed_dir="$(mktemp -d "${OPENWRT_VM_RUN_DIR}/service-ipk-feed.XXXXXX")"
 TMP_DIRS+=("${host_feed_dir}")
-build_feed "${UPGRADE_IPK}" "${host_feed_dir}"
+build_feed "${host_feed_dir}" "${UPGRADE_IPK}"
 
 guest_stage="/tmp/transparent-proxy-ipk-lifecycle"
 run_ssh "rm -rf '${guest_stage}' && mkdir -p '${guest_stage}/feed'"
@@ -200,7 +103,8 @@ run_scp "${host_feed_dir}/$(basename "${UPGRADE_IPK}")" "root@${QEMU_HOST}:${gue
 run_scp "${host_feed_dir}/Packages" "root@${QEMU_HOST}:${guest_stage}/feed/Packages"
 
 log '执行 install 场景并写证据'
-run_ssh sh -s -- "${guest_stage}" "${OPENWRT_GUEST_SERVER}" "${OPENWRT_GUEST_CONFIG}" "${OPENWRT_GUEST_INITD}" > "${INSTALL_EVIDENCE}" <<'EOF'
+{
+  cat <<'EOF'
 set -eu
 
 guest_stage="$1"
@@ -209,22 +113,10 @@ guest_config="$3"
 guest_initd="$4"
 expected_service_command="/usr/bin/transparent-proxy -c /etc/transparent-proxy/config.yaml"
 
-reset_guest_layout() {
-  if [ -x /etc/init.d/transparent-proxy ]; then
-    /etc/init.d/transparent-proxy stop >/dev/null 2>&1 || true
-    /etc/init.d/transparent-proxy disable >/dev/null 2>&1 || true
-  fi
-
-  opkg remove transparent-proxy >/dev/null 2>&1 || true
-  rm -f /usr/lib/opkg/info/transparent-proxy.*
-  if [ -f /usr/lib/opkg/status ]; then
-    status_tmp="/usr/lib/opkg/status.transparent-proxy-reset.$$"
-    awk -v RS='' -v ORS='\n\n' '$0 !~ /^Package: transparent-proxy(\n|$)/' /usr/lib/opkg/status > "${status_tmp}"
-    mv "${status_tmp}" /usr/lib/opkg/status
-  fi
-  rm -f /usr/bin/transparent-proxy /var/run/transparent-proxy.pid
-
-  for path in \
+EOF
+  emit_guest_reset_layout_helper 'transparent-proxy-reset' 0 0 \
+    /usr/bin/transparent-proxy \
+    /var/run/transparent-proxy.pid \
     /etc/init.d/transparent-proxy \
     /etc/hotplug.d/iface/80-ifup-wan \
     /usr/share/transparent-proxy/policy-route.sh \
@@ -238,13 +130,7 @@ reset_guest_layout() {
     /etc/transparent-proxy/config.yaml \
     /usr/share/nftables.d/table-post/transparent.nft \
     /etc/transparent-proxy/state/managed-records.json
-  do
-    rm -f "${path}"
-  done
-
-  rmdir /etc/transparent-proxy/state >/dev/null 2>&1 || true
-  rmdir /etc/transparent-proxy >/dev/null 2>&1 || true
-}
+  cat <<'EOF'
 
 assert_install_result() {
   test -x /usr/bin/transparent-proxy
@@ -287,9 +173,11 @@ cat "${guest_config}"
 printf '\n== config sha256 ==\n'
 sha256sum "${guest_config}"
 EOF
+} | run_ssh sh -s -- "${guest_stage}" "${OPENWRT_GUEST_SERVER}" "${OPENWRT_GUEST_CONFIG}" "${OPENWRT_GUEST_INITD}" > "${INSTALL_EVIDENCE}"
 
 log '执行 upgrade 场景并写证据'
-run_ssh sh -s -- "${guest_stage}" "${OPENWRT_GUEST_SERVER}" "${OPENWRT_GUEST_CONFIG}" "${OPENWRT_GUEST_INITD}" > "${UPGRADE_EVIDENCE}" <<'EOF'
+{
+  cat <<'EOF'
 set -eu
 
 guest_stage="$1"
@@ -302,22 +190,9 @@ before_copy="${guest_stage}/config-before-upgrade.yaml"
 distfeeds_conf="/etc/opkg/distfeeds.conf"
 customfeeds_conf="/etc/opkg/customfeeds.conf"
 
-restore_feeds() {
-  for conf in "${distfeeds_conf}" "${customfeeds_conf}"; do
-    if [ -f "${conf}.task7.bak" ]; then
-      mv "${conf}.task7.bak" "${conf}"
-    fi
-  done
-}
-
-disable_default_feeds() {
-  for conf in "${distfeeds_conf}" "${customfeeds_conf}"; do
-    if [ -f "${conf}" ]; then
-      cp "${conf}" "${conf}.task7.bak"
-      : > "${conf}"
-    fi
-  done
-}
+EOF
+  emit_guest_feed_helpers '.task7.bak'
+  cat <<'EOF'
 
 trap restore_feeds EXIT
 
@@ -371,5 +246,6 @@ ls -l /usr/bin/transparent-proxy "${guest_server}" "${guest_config}" "${guest_in
 printf '\n== init command assertion ==\n'
 grep -nF -- "${expected_service_command}" "${guest_initd}"
 EOF
+} | run_ssh sh -s -- "${guest_stage}" "${OPENWRT_GUEST_SERVER}" "${OPENWRT_GUEST_CONFIG}" "${OPENWRT_GUEST_INITD}" > "${UPGRADE_EVIDENCE}"
 
 log 'service ipk lifecycle install/upgrade 证据已生成'

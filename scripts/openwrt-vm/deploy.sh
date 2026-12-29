@@ -4,6 +4,8 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "${SCRIPT_DIR}/env.sh"
+source "${SCRIPT_DIR}/lib/core.sh"
+source "${SCRIPT_DIR}/lib/ssh.sh"
 
 GO_BIN="${GO_BIN:-go}"
 SSH_BIN="${SSH_BIN:-ssh}"
@@ -18,9 +20,6 @@ GUEST_INITD="${OPENWRT_GUEST_INITD}"
 EXPECTED_SERVICE_COMMAND="/usr/bin/transparent-proxy -c ${GUEST_CONFIG}"
 REMOTE_STAGE=""
 HOST_STAGE_DIR=""
-
-SSH_BASE=()
-SCP_BASE=()
 
 cleanup() {
   local exit_code=$?
@@ -38,28 +37,6 @@ cleanup() {
 }
 
 trap cleanup EXIT
-
-resolve_command() {
-  local cmd="$1"
-
-  if [[ "${cmd}" == */* ]]; then
-    if [[ -x "${cmd}" ]]; then
-      printf '%s\n' "${cmd}"
-      return 0
-    fi
-    return 1
-  fi
-
-  command -v "${cmd}"
-}
-
-run_ssh() {
-  "${SSH_BASE[@]}" "$@"
-}
-
-run_scp() {
-  "${SCP_BASE[@]}" "$@"
-}
 
 prepare_transport() {
   GO_BIN="$(resolve_command "${GO_BIN}")" || {
@@ -82,27 +59,8 @@ prepare_transport() {
     exit 2
   fi
 
-  SSH_BASE=(
-    "${SSH_BIN}"
-    -o StrictHostKeyChecking=no
-    -o UserKnownHostsFile=/dev/null
-    -o ConnectTimeout=5
-    -o BatchMode=yes
-    -i "${OPENWRT_TEST_KEY_PATH}"
-    -p "${SSH_PORT}"
-    "${REMOTE_USER}@${REMOTE_HOST}"
-  )
-
-  SCP_BASE=(
-    "${SCP_BIN}"
-    -O
-    -o StrictHostKeyChecking=no
-    -o UserKnownHostsFile=/dev/null
-    -o ConnectTimeout=5
-    -o BatchMode=yes
-    -i "${OPENWRT_TEST_KEY_PATH}"
-    -P "${SSH_PORT}"
-  )
+  build_ssh_base "${SSH_BIN}" "${REMOTE_USER}" "${REMOTE_HOST}"
+  build_scp_base "${SCP_BIN}"
 }
 
 prepare_host_stage() {

@@ -4,6 +4,11 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "${SCRIPT_DIR}/env.sh"
+source "${SCRIPT_DIR}/lib/core.sh"
+source "${SCRIPT_DIR}/lib/ssh.sh"
+source "${SCRIPT_DIR}/lib/luci.sh"
+source "${SCRIPT_DIR}/lib/guest-opkg.sh"
+configure_logging 'task11-ipk-upgrade-uninstall' 'stderr'
 
 CURL_BIN="${CURL_BIN:-curl}"
 SSH_BIN="${SSH_BIN:-ssh}"
@@ -38,18 +43,25 @@ VIEW_JS_PATH="/luci-static/resources/view/transparent-proxy/index.js"
 FALLBACK_NOTICE='当前镜像未启用同源承载，已降级为独立管理页'
 PLAYWRIGHT_HELPER="${OPENWRT_VM_REPO_ROOT}/portal/e2e/helpers/luci-cache-probe.mjs"
 
-SSH_BASE=()
-SCP_BASE=()
 TMP_DIRS=()
-
-log() {
-  printf '[task11-ipk-upgrade-uninstall] %s\n' "$*" >&2
-}
-
-fail() {
-  printf '[task11-ipk-upgrade-uninstall][ERROR] %s\n' "$*" >&2
-  exit 1
-}
+TASK11_RESET_PATHS=(
+  /usr/share/luci/menu.d/transparent-proxy.json
+  /usr/share/rpcd/acl.d/luci-app-transparent-proxy.json
+  /www/luci-static/resources/view/transparent-proxy/index.js
+  /etc/init.d/transparent-proxy
+  /etc/hotplug.d/iface/80-ifup-wan
+  /etc/nftables.d/direct_dst.nft
+  /etc/nftables.d/direct_src.nft
+  /etc/nftables.d/proxy.nft
+  /etc/nftables.d/proxy_dst.nft
+  /etc/nftables.d/proxy_src.nft
+  /etc/nftables.d/reserved_ip.nft
+  /etc/nftables.d/v6block.nft
+  /etc/transparent-proxy/config.yaml
+  /usr/share/nftables.d/table-post/transparent.nft
+  /etc/transparent-proxy/state/managed-records.json
+  /var/run/transparent-proxy.pid
+)
 
 usage() {
   cat <<'EOF'
@@ -123,27 +135,6 @@ parse_args() {
   [[ "${OLD_VERSION}" != "${NEW_VERSION}" ]] || fail 'old/new version 不能相同'
 }
 
-resolve_abs_path() {
-  local path="$1"
-  if [[ "${path}" == /* ]]; then
-    printf '%s\n' "${path}"
-  else
-    printf '%s\n' "${PWD}/${path}"
-  fi
-}
-
-resolve_command() {
-  local cmd="$1"
-
-  if [[ "${cmd}" == */* ]]; then
-    [[ -x "${cmd}" ]] || return 1
-    printf '%s\n' "${cmd}"
-    return 0
-  fi
-
-  command -v "${cmd}"
-}
-
 prepare_tools() {
   CURL_BIN="$(resolve_command "${CURL_BIN}")" || fail "缺少 curl 可执行文件: ${CURL_BIN}"
   SSH_BIN="$(resolve_command "${SSH_BIN}")" || fail "缺少 ssh 可执行文件: ${SSH_BIN}"
@@ -157,41 +148,8 @@ prepare_tools() {
   TMP_DIR="$(mktemp -d "${OPENWRT_VM_RUN_DIR}/task11-ipk-upgrade-uninstall.XXXXXX")"
   PROFILE_DIR="${TMP_DIR}/chromium-profile"
 
-  SSH_BASE=(
-    "${SSH_BIN}"
-    -o StrictHostKeyChecking=no
-    -o UserKnownHostsFile=/dev/null
-    -o ConnectTimeout=5
-    -o BatchMode=yes
-    -i "${OPENWRT_TEST_KEY_PATH}"
-    -p "${SSH_PORT}"
-    "root@${QEMU_HOST}"
-  )
-
-  SCP_BASE=(
-    "${SCP_BIN}"
-    -O
-    -o StrictHostKeyChecking=no
-    -o UserKnownHostsFile=/dev/null
-    -o ConnectTimeout=5
-    -o BatchMode=yes
-    -i "${OPENWRT_TEST_KEY_PATH}"
-    -P "${SSH_PORT}"
-  )
-}
-
-run_ssh() {
-  "${SSH_BASE[@]}" "$@"
-}
-
-run_scp() {
-  "${SCP_BASE[@]}" "$@"
-}
-
-assert_fallback_branch_locked() {
-  [[ -f "${FALLBACK_ENV_FILE}" ]] || fail "缺少 fallback 真值文件: ${FALLBACK_ENV_FILE}"
-  source "${FALLBACK_ENV_FILE}"
-  [[ "${SAME_ORIGIN_SUPPORTED:-}" == '0' ]] || fail "当前分支并非 fallback-only：SAME_ORIGIN_SUPPORTED=${SAME_ORIGIN_SUPPORTED:-<empty>}"
+  build_ssh_base "${SSH_BIN}"
+  build_scp_base "${SCP_BIN}"
 }
 
 build_packages_for_version() {
@@ -220,53 +178,6 @@ build_packages_for_version() {
   printf -v "${service_var}" '%s' "${service_matches[0]}"
   printf -v "${luci_var}" '%s' "${luci_matches[0]}"
   printf -v "${root_var}" '%s' "${output_root}"
-}
-
-build_feed() {
-  local output_dir="$1"
-  shift
-  local ipk_path filename packages_path control_dir size checksum
-
-  mkdir -p "${output_dir}"
-  packages_path="${output_dir}/Packages"
-  : > "${packages_path}"
-
-  for ipk_path in "$@"; do
-    filename="$(basename "${ipk_path}")"
-    control_dir="$(mktemp -d "${output_dir}/control.XXXXXX")"
-    TMP_DIRS+=("${control_dir}")
-
-    cp "${ipk_path}" "${output_dir}/${filename}"
-    "${PYTHON_BIN}" - "${ipk_path}" "${control_dir}/control.tar.gz" <<'PY'
-import pathlib
-import sys
-import tarfile
-
-ipk_path = pathlib.Path(sys.argv[1])
-output_path = pathlib.Path(sys.argv[2])
-
-with tarfile.open(ipk_path, 'r:gz') as outer:
-    member = outer.extractfile('./control.tar.gz') or outer.extractfile('control.tar.gz')
-    if member is None:
-        raise SystemExit('control.tar.gz not found in ipk')
-    output_path.write_bytes(member.read())
-PY
-    tar -xzf "${control_dir}/control.tar.gz" -C "${control_dir}"
-
-    size="$(wc -c < "${ipk_path}" | tr -d ' ')"
-    if command -v sha256sum >/dev/null 2>&1; then
-      checksum="$(sha256sum "${ipk_path}" | awk '{print $1}')"
-    else
-      checksum="$(shasum -a 256 "${ipk_path}" | awk '{print $1}')"
-    fi
-
-    {
-      cat "${control_dir}/control"
-      printf 'Filename: %s\n' "${filename}"
-      printf 'Size: %s\n' "${size}"
-      printf 'SHA256sum: %s\n\n' "${checksum}"
-    } >> "${packages_path}"
-  done
 }
 
 stage_guest_assets() {
@@ -303,24 +214,6 @@ helper=bash scripts/openwrt-vm/test-ipk-upgrade-uninstall.sh --old-version ${OLD
 EOF
 }
 
-wait_for_api_ready() {
-  local url="${TP_API_BASE_URL}/api/status"
-  local body_file="$1"
-  local status=''
-  local attempt
-
-  for attempt in $(seq 1 30); do
-    status="$("${CURL_BIN}" -sS -o "${body_file}" -w '%{http_code}' --connect-timeout 2 --max-time 5 "${url}" || true)"
-    if [[ "${status}" == '200' ]]; then
-      printf '%s\n' "${status}"
-      return 0
-    fi
-    sleep 1
-  done
-
-  fail "service health check 失败: ${url} 最终状态 ${status:-<empty>}"
-}
-
 wait_for_api_down() {
   local url="${TP_API_BASE_URL}/api/status"
   local body_file="$1"
@@ -337,83 +230,6 @@ wait_for_api_down() {
   done
 
   fail "service 在卸载后仍返回 200: ${url}"
-}
-
-start_luci_tunnel() {
-  if [[ -n "${TUNNEL_PID}" ]] && kill -0 "${TUNNEL_PID}" >/dev/null 2>&1; then
-    return 0
-  fi
-
-  LUCI_TUNNEL_PORT="$("${PYTHON_BIN}" - <<'PY'
-import socket
-
-sock = socket.socket()
-sock.bind(('127.0.0.1', 0))
-print(sock.getsockname()[1])
-sock.close()
-PY
-)"
-
-  "${SSH_BASE[@]}" -N -L "127.0.0.1:${LUCI_TUNNEL_PORT}:127.0.0.1:80" >/dev/null 2>&1 &
-  TUNNEL_PID="$!"
-
-  local tunnel_url="http://127.0.0.1:${LUCI_TUNNEL_PORT}/cgi-bin/luci"
-  local attempt
-  for attempt in $(seq 1 20); do
-    if ! kill -0 "${TUNNEL_PID}" >/dev/null 2>&1; then
-      break
-    fi
-    if "${CURL_BIN}" -sS -o /dev/null --connect-timeout 1 --max-time 2 "${tunnel_url}" >/dev/null 2>&1; then
-      return 0
-    fi
-    sleep 1
-  done
-
-  fail "无法建立 LuCI tunnel: ${tunnel_url}"
-}
-
-http_probe() {
-  local url="$1"
-  local body_file="$2"
-  local header_file="$3"
-  shift 3
-  local code
-
-  set +e
-  code="$("${CURL_BIN}" -sS -o "${body_file}" -D "${header_file}" -w '%{http_code}' --connect-timeout 5 --max-time 20 "$@" "${url}")"
-  local curl_rc=$?
-  set -e
-
-  if (( curl_rc != 0 )); then
-    printf 'curl-exit-%s' "${curl_rc}"
-    return 0
-  fi
-
-  printf '%s' "${code}"
-}
-
-extract_auth_cookie() {
-  local header_file="$1"
-
-  "${PYTHON_BIN}" - "${header_file}" <<'PY'
-import pathlib
-import sys
-
-header_path = pathlib.Path(sys.argv[1])
-candidate = ''
-
-for line in header_path.read_text(encoding='utf-8', errors='ignore').splitlines():
-    if not line.lower().startswith('set-cookie:'):
-        continue
-    cookie = line.split(':', 1)[1].strip().split(';', 1)[0].strip()
-    if cookie.startswith('sysauth_http='):
-        print(cookie)
-        raise SystemExit(0)
-    if cookie.startswith('sysauth=') and not candidate:
-        candidate = cookie
-
-print(candidate)
-PY
 }
 
 login_luci() {
@@ -467,7 +283,8 @@ append_file_to_evidence() {
 
 prepare_upgrade_scenario() {
   log '准备 upgrade/cache 场景'
-  run_ssh sh -s -- "${GUEST_STAGE}" "${OPENWRT_GUEST_SERVER}" "${OPENWRT_GUEST_CONFIG}" "${OPENWRT_GUEST_INITD}" >> "${UPGRADE_EVIDENCE_FILE}" <<'EOF'
+  {
+    cat <<'EOF'
 set -eu
 
 guest_stage="$1"
@@ -476,61 +293,9 @@ guest_config="$3"
 guest_initd="$4"
 expected_service_command="/usr/bin/transparent-proxy -c /etc/transparent-proxy/config.yaml"
 
-remove_package() {
-  package_name="$1"
-  opkg remove "${package_name}" >/dev/null 2>&1 || true
-  rm -f /usr/lib/opkg/info/${package_name}.*
-}
-
-reset_guest_layout() {
-  if [ -x /etc/init.d/transparent-proxy ]; then
-    /etc/init.d/transparent-proxy stop >/dev/null 2>&1 || true
-    /etc/init.d/transparent-proxy disable >/dev/null 2>&1 || true
-  fi
-
-  killall server >/dev/null 2>&1 || true
-  killall -9 server >/dev/null 2>&1 || true
-
-  remove_package transparent-proxy
-  remove_package luci-app-transparent-proxy
-
-  if [ -f /usr/lib/opkg/status ]; then
-    status_tmp="/usr/lib/opkg/status.task11.reset.$$"
-    awk -v RS='' -v ORS='\n\n' '\
-$0 !~ /^Package: transparent-proxy(\n|$)/ && \
-$0 !~ /^Package: luci-app-transparent-proxy(\n|$)/\
-' /usr/lib/opkg/status > "${status_tmp}"
-    mv "${status_tmp}" /usr/lib/opkg/status
-  fi
-
-  for path in \
-    /usr/share/luci/menu.d/transparent-proxy.json \
-    /usr/share/rpcd/acl.d/luci-app-transparent-proxy.json \
-    /www/luci-static/resources/view/transparent-proxy/index.js \
-    /etc/init.d/transparent-proxy \
-    /etc/hotplug.d/iface/80-ifup-wan \
-    /etc/nftables.d/direct_dst.nft \
-    /etc/nftables.d/direct_src.nft \
-    /etc/nftables.d/proxy.nft \
-    /etc/nftables.d/proxy_dst.nft \
-    /etc/nftables.d/proxy_src.nft \
-    /etc/nftables.d/reserved_ip.nft \
-    /etc/nftables.d/v6block.nft \
-    /etc/transparent-proxy/config.yaml \
-    /usr/share/nftables.d/table-post/transparent.nft \
-    /etc/transparent-proxy/state/managed-records.json \
-    /var/run/transparent-proxy.pid
-  do
-    rm -f "${path}"
-  done
-
-  rm -f /tmp/luci-indexcache.*
-  rm -rf /tmp/luci-modulecache/
-  rmdir /www/luci-static/resources/view/transparent-proxy >/dev/null 2>&1 || true
-  rmdir /www/luci-static/resources/view >/dev/null 2>&1 || true
-  rmdir /etc/transparent-proxy/state >/dev/null 2>&1 || true
-  rmdir /etc/transparent-proxy >/dev/null 2>&1 || true
-}
+EOF
+    emit_guest_reset_layout_helper 'task11.reset' 1 1 "${TASK11_RESET_PATHS[@]}"
+    cat <<'EOF'
 
 assert_install_result() {
   test -x /usr/bin/transparent-proxy
@@ -573,11 +338,13 @@ cat "${guest_config}"
 printf '\n== config before service upgrade sha256 ==\n'
 cat "${guest_stage}/config-before-service-upgrade.sha256"
 EOF
+  } | run_ssh sh -s -- "${GUEST_STAGE}" "${OPENWRT_GUEST_SERVER}" "${OPENWRT_GUEST_CONFIG}" "${OPENWRT_GUEST_INITD}" >> "${UPGRADE_EVIDENCE_FILE}"
 }
 
 upgrade_service_package() {
   log '执行 service package upgrade'
-  run_ssh sh -s -- "${GUEST_STAGE}" "${OPENWRT_GUEST_SERVER}" "${OPENWRT_GUEST_CONFIG}" "${OPENWRT_GUEST_INITD}" >> "${UPGRADE_EVIDENCE_FILE}" <<'EOF'
+  {
+    cat <<'EOF'
 set -eu
 
 guest_stage="$1"
@@ -589,22 +356,9 @@ feed_conf="${guest_stage}/opkg-task11.conf"
 distfeeds_conf="/etc/opkg/distfeeds.conf"
 customfeeds_conf="/etc/opkg/customfeeds.conf"
 
-restore_feeds() {
-  for conf in "${distfeeds_conf}" "${customfeeds_conf}"; do
-    if [ -f "${conf}.task11.bak" ]; then
-      mv "${conf}.task11.bak" "${conf}"
-    fi
-  done
-}
-
-disable_default_feeds() {
-  for conf in "${distfeeds_conf}" "${customfeeds_conf}"; do
-    if [ -f "${conf}" ]; then
-      cp "${conf}" "${conf}.task11.bak"
-      : > "${conf}"
-    fi
-  done
-}
+EOF
+    emit_guest_feed_helpers '.task11.bak'
+    cat <<'EOF'
 
 trap restore_feeds EXIT
 
@@ -646,11 +400,13 @@ cat "${guest_config}"
 printf '\n== config after service upgrade sha256 ==\n'
 sha256sum "${guest_config}"
 EOF
+  } | run_ssh sh -s -- "${GUEST_STAGE}" "${OPENWRT_GUEST_SERVER}" "${OPENWRT_GUEST_CONFIG}" "${OPENWRT_GUEST_INITD}" >> "${UPGRADE_EVIDENCE_FILE}"
 }
 
 upgrade_luci_package() {
   log '执行 luci-app package upgrade + cache invalidation'
-  run_ssh sh -s -- "${GUEST_STAGE}" >> "${UPGRADE_EVIDENCE_FILE}" <<'EOF'
+  {
+    cat <<'EOF'
 set -eu
 
 guest_stage="$1"
@@ -658,22 +414,9 @@ feed_conf="${guest_stage}/opkg-task11.conf"
 distfeeds_conf="/etc/opkg/distfeeds.conf"
 customfeeds_conf="/etc/opkg/customfeeds.conf"
 
-restore_feeds() {
-  for conf in "${distfeeds_conf}" "${customfeeds_conf}"; do
-    if [ -f "${conf}.task11.bak" ]; then
-      mv "${conf}.task11.bak" "${conf}"
-    fi
-  done
-}
-
-disable_default_feeds() {
-  for conf in "${distfeeds_conf}" "${customfeeds_conf}"; do
-    if [ -f "${conf}" ]; then
-      cp "${conf}" "${conf}.task11.bak"
-      : > "${conf}"
-    fi
-  done
-}
+EOF
+    emit_guest_feed_helpers '.task11.bak'
+    cat <<'EOF'
 
 trap restore_feeds EXIT
 
@@ -707,6 +450,7 @@ ls -l /usr/share/luci/menu.d/transparent-proxy.json /usr/share/rpcd/acl.d/luci-a
 printf '\n== luci file sha256 ==\n'
 sha256sum /www/luci-static/resources/view/transparent-proxy/index.js /usr/share/luci/menu.d/transparent-proxy.json
 EOF
+  } | run_ssh sh -s -- "${GUEST_STAGE}" >> "${UPGRADE_EVIDENCE_FILE}"
 }
 
 verify_upgrade_and_cache() {
@@ -752,7 +496,8 @@ prepare_uninstall_branch() {
     printf '\n== %s ==\n' "${title}"
   } >> "${UNINSTALL_EVIDENCE_FILE}"
 
-  run_ssh sh -s -- "${GUEST_STAGE}" "${OPENWRT_GUEST_SERVER}" "${OPENWRT_GUEST_CONFIG}" "${OPENWRT_GUEST_INITD}" >> "${UNINSTALL_EVIDENCE_FILE}" <<'EOF'
+  {
+    cat <<'EOF'
 set -eu
 
 guest_stage="$1"
@@ -761,61 +506,9 @@ guest_config="$3"
 guest_initd="$4"
 expected_service_command="/usr/bin/transparent-proxy -c /etc/transparent-proxy/config.yaml"
 
-remove_package() {
-  package_name="$1"
-  opkg remove "${package_name}" >/dev/null 2>&1 || true
-  rm -f /usr/lib/opkg/info/${package_name}.*
-}
-
-reset_guest_layout() {
-  if [ -x /etc/init.d/transparent-proxy ]; then
-    /etc/init.d/transparent-proxy stop >/dev/null 2>&1 || true
-    /etc/init.d/transparent-proxy disable >/dev/null 2>&1 || true
-  fi
-
-  killall server >/dev/null 2>&1 || true
-  killall -9 server >/dev/null 2>&1 || true
-
-  remove_package transparent-proxy
-  remove_package luci-app-transparent-proxy
-
-  if [ -f /usr/lib/opkg/status ]; then
-    status_tmp="/usr/lib/opkg/status.task11.reset.$$"
-    awk -v RS='' -v ORS='\n\n' '\
-$0 !~ /^Package: transparent-proxy(\n|$)/ && \
-$0 !~ /^Package: luci-app-transparent-proxy(\n|$)/\
-' /usr/lib/opkg/status > "${status_tmp}"
-    mv "${status_tmp}" /usr/lib/opkg/status
-  fi
-
-  for path in \
-    /usr/share/luci/menu.d/transparent-proxy.json \
-    /usr/share/rpcd/acl.d/luci-app-transparent-proxy.json \
-    /www/luci-static/resources/view/transparent-proxy/index.js \
-    /etc/init.d/transparent-proxy \
-    /etc/hotplug.d/iface/80-ifup-wan \
-    /etc/nftables.d/direct_dst.nft \
-    /etc/nftables.d/direct_src.nft \
-    /etc/nftables.d/proxy.nft \
-    /etc/nftables.d/proxy_dst.nft \
-    /etc/nftables.d/proxy_src.nft \
-    /etc/nftables.d/reserved_ip.nft \
-    /etc/nftables.d/v6block.nft \
-    /etc/transparent-proxy/config.yaml \
-    /usr/share/nftables.d/table-post/transparent.nft \
-    /etc/transparent-proxy/state/managed-records.json \
-    /var/run/transparent-proxy.pid
-  do
-    rm -f "${path}"
-  done
-
-  rm -f /tmp/luci-indexcache.*
-  rm -rf /tmp/luci-modulecache/
-  rmdir /www/luci-static/resources/view/transparent-proxy >/dev/null 2>&1 || true
-  rmdir /www/luci-static/resources/view >/dev/null 2>&1 || true
-  rmdir /etc/transparent-proxy/state >/dev/null 2>&1 || true
-  rmdir /etc/transparent-proxy >/dev/null 2>&1 || true
-}
+EOF
+    emit_guest_reset_layout_helper 'task11.reset' 1 1 "${TASK11_RESET_PATHS[@]}"
+    cat <<'EOF'
 
 reset_guest_layout
 opkg install "${guest_stage}/new-service.ipk"
@@ -840,6 +533,7 @@ printf 'service-enabled=%s\n' "$("${guest_initd}" enabled >/dev/null 2>&1 && pri
 printf 'service-running=%s\n' "$("${guest_initd}" running >/dev/null 2>&1 && printf yes || printf no)"
 printf 'baseline=service+luci installed\n'
 EOF
+  } | run_ssh sh -s -- "${GUEST_STAGE}" "${OPENWRT_GUEST_SERVER}" "${OPENWRT_GUEST_CONFIG}" "${OPENWRT_GUEST_INITD}" >> "${UNINSTALL_EVIDENCE_FILE}"
 }
 
 remove_luci_only_branch() {

@@ -4,6 +4,9 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "${SCRIPT_DIR}/env.sh"
+source "${SCRIPT_DIR}/lib/core.sh"
+source "${SCRIPT_DIR}/lib/ssh.sh"
+configure_logging 'collect-artifacts' 'stdout'
 
 SSH_BIN="${SSH_BIN:-ssh}"
 ARTIFACTS_ROOT="${OPENWRT_VM_WORK_DIR}/artifacts"
@@ -25,10 +28,6 @@ mkdir -p "${ARTIFACT_DIR}" "${ARTIFACT_DIR}/host" "${ARTIFACT_DIR}/guest" "${ART
 MANIFEST_FILE="${ARTIFACT_DIR}/manifest.txt"
 FAIL_FILE="${ARTIFACT_DIR}/guest/failed-snapshots.txt"
 touch "${MANIFEST_FILE}" "${FAIL_FILE}"
-
-log() {
-  printf '[collect-artifacts] %s\n' "$*"
-}
 
 record_manifest() {
   printf '%s\n' "$*" >> "${MANIFEST_FILE}"
@@ -64,30 +63,8 @@ collect_host_files() {
   fi
 }
 
-resolve_command() {
-  local cmd="$1"
-
-  if [[ "${cmd}" == */* ]]; then
-    [[ -x "${cmd}" ]] || return 1
-    printf '%s\n' "${cmd}"
-    return 0
-  fi
-
-  command -v "${cmd}"
-}
-
 SSH_BIN="$(resolve_command "${SSH_BIN}")"
-
-SSH_BASE=(
-  "${SSH_BIN}"
-  -o StrictHostKeyChecking=no
-  -o UserKnownHostsFile=/dev/null
-  -o ConnectTimeout=5
-  -o BatchMode=yes
-  -i "${OPENWRT_TEST_KEY_PATH}"
-  -p "${SSH_PORT}"
-  "root@${QEMU_HOST}"
-)
+build_ssh_base "${SSH_BIN}"
 
 FAILED_COUNT=0
 

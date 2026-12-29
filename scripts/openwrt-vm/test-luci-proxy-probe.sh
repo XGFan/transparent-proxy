@@ -4,6 +4,9 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "${SCRIPT_DIR}/env.sh"
+source "${SCRIPT_DIR}/lib/core.sh"
+source "${SCRIPT_DIR}/lib/ssh.sh"
+source "${SCRIPT_DIR}/lib/luci.sh"
 
 CURL_BIN="${CURL_BIN:-curl}"
 SSH_BIN="${SSH_BIN:-ssh}"
@@ -18,6 +21,7 @@ LUCI_LOGIN_PASSWORD="${LUCI_PROBE_PASSWORD:-}"
 EXIT_CODE_SUPPORTED=0
 EXIT_CODE_UNSUPPORTED=20
 EXIT_CODE_FAILURE=1
+configure_logging 'luci-probe' 'stdout' "${EXIT_CODE_FAILURE}"
 
 EVIDENCE_DIR="${OPENWRT_VM_REPO_ROOT}/.sisyphus/evidence"
 PROBE_ENV_FILE="${OPENWRT_VM_WORK_DIR}/luci-probe.env"
@@ -26,7 +30,6 @@ PROBE_LOG_FILE="${OPENWRT_VM_LOG_DIR}/luci-proxy-probe-$(date +%Y%m%d-%H%M%S).lo
 PROBE_EVIDENCE_FILE="${EVIDENCE_DIR}/task-1-luci-proxy-probe.txt"
 PROBE_ERROR_EVIDENCE_FILE="${EVIDENCE_DIR}/task-1-luci-proxy-probe-error.txt"
 
-SSH_BASE=()
 TMP_DIR=""
 TUNNEL_PID=""
 LUCI_TUNNEL_PORT=""
@@ -67,15 +70,6 @@ TASK9_FALLBACK_MARKER="TASK9_FALLBACK_BRANCH_REQUIRED"
 
 declare -a FAILURE_REASONS=()
 
-log() {
-  printf '[luci-probe] %s\n' "$*"
-}
-
-fail() {
-  printf '[luci-probe][ERROR] %s\n' "$*" >&2
-  exit "${EXIT_CODE_FAILURE}"
-}
-
 usage() {
   cat <<'EOF'
 Usage: bash scripts/openwrt-vm/test-luci-proxy-probe.sh [--force-negative]
@@ -113,18 +107,6 @@ add_failure_reason() {
   log "记录失败原因: $1"
 }
 
-resolve_command() {
-  local cmd="$1"
-
-  if [[ "${cmd}" == */* ]]; then
-    [[ -x "${cmd}" ]] || return 1
-    printf '%s\n' "${cmd}"
-    return 0
-  fi
-
-  command -v "${cmd}"
-}
-
 parse_args() {
   while [[ $# -gt 0 ]]; do
     case "$1" in
@@ -156,92 +138,7 @@ prepare_tools() {
 
   [[ -f "${OPENWRT_TEST_KEY_PATH}" ]] || fail "测试 SSH 私钥不存在: ${OPENWRT_TEST_KEY_PATH}"
 
-  SSH_BASE=(
-    "${SSH_BIN}"
-    -o StrictHostKeyChecking=no
-    -o UserKnownHostsFile=/dev/null
-    -o ConnectTimeout=5
-    -o BatchMode=yes
-    -i "${OPENWRT_TEST_KEY_PATH}"
-    -p "${SSH_PORT}"
-    "root@${QEMU_HOST}"
-  )
-}
-
-run_ssh() {
-  "${SSH_BASE[@]}" "$@"
-}
-
-http_probe() {
-  local url="$1"
-  local body_file="$2"
-  local header_file="$3"
-  shift 3
-  local code
-
-  set +e
-  code="$(${CURL_BIN} -sS -o "${body_file}" -D "${header_file}" -w '%{http_code}' --connect-timeout 5 --max-time 20 "$@" "${url}")"
-  local curl_rc=$?
-  set -e
-
-  if (( curl_rc != 0 )); then
-    printf 'curl-exit-%s' "${curl_rc}"
-    return 0
-  fi
-
-  if [[ -z "${code}" ]]; then
-    printf 'curl-empty-status'
-    return 0
-  fi
-
-  printf '%s' "${code}"
-}
-
-extract_header_value() {
-  local header_file="$1"
-  local header_name="$2"
-
-  "${PYTHON_BIN}" - "${header_file}" "${header_name}" <<'PY'
-import pathlib
-import sys
-
-header_path = pathlib.Path(sys.argv[1])
-header_name = sys.argv[2].lower().strip()
-value = ""
-
-for line in header_path.read_text(encoding="utf-8", errors="ignore").splitlines():
-    if not line:
-        continue
-    lower = line.lower()
-    if lower.startswith(header_name + ":"):
-        value = line.split(":", 1)[1].strip()
-
-print(value)
-PY
-}
-
-extract_auth_cookie() {
-  local header_file="$1"
-
-  "${PYTHON_BIN}" - "${header_file}" <<'PY'
-import pathlib
-import sys
-
-header_path = pathlib.Path(sys.argv[1])
-candidate = ""
-
-for line in header_path.read_text(encoding="utf-8", errors="ignore").splitlines():
-    if not line.lower().startswith("set-cookie:"):
-        continue
-    cookie_kv = line.split(":", 1)[1].strip().split(";", 1)[0].strip()
-    if cookie_kv.startswith("sysauth_http="):
-        print(cookie_kv)
-        raise SystemExit(0)
-    if cookie_kv.startswith("sysauth=") and not candidate:
-        candidate = cookie_kv
-
-print(candidate)
-PY
+  build_ssh_base "${SSH_BIN}"
 }
 
 body_has_html_markers() {
@@ -380,38 +277,6 @@ import sys
 
 print(urljoin(sys.argv[1], sys.argv[2]))
 PY
-}
-
-start_luci_tunnel() {
-  LUCI_TUNNEL_PORT="$(${PYTHON_BIN} - <<'PY'
-import socket
-
-sock = socket.socket()
-sock.bind(("127.0.0.1", 0))
-print(sock.getsockname()[1])
-sock.close()
-PY
-)"
-
-  "${SSH_BASE[@]}" -N -L "127.0.0.1:${LUCI_TUNNEL_PORT}:127.0.0.1:80" >/dev/null 2>&1 &
-  TUNNEL_PID="$!"
-
-  local tunnel_url="http://127.0.0.1:${LUCI_TUNNEL_PORT}/"
-  local attempt
-  for attempt in $(seq 1 20); do
-    if ! kill -0 "${TUNNEL_PID}" >/dev/null 2>&1; then
-      break
-    fi
-
-    if "${CURL_BIN}" -sS -o /dev/null --connect-timeout 1 --max-time 2 "${tunnel_url}" >/dev/null 2>&1; then
-      log "LuCI/uhttpd tunnel ready: ${tunnel_url}"
-      return 0
-    fi
-
-    sleep 1
-  done
-
-  add_failure_reason "无法建立 LuCI/uhttpd 本地 tunnel: ${tunnel_url}"
 }
 
 probe_platform_capability() {
@@ -667,7 +532,7 @@ main() {
   bash "${SCRIPT_DIR}/test-common.sh" --ensure-vm-ready
 
   capture_backend_asset_path
-  start_luci_tunnel
+  start_luci_tunnel '/' 'add_failure_reason' '1'
   probe_platform_capability
 
   if [[ -n "${LUCI_TUNNEL_PORT}" ]]; then
