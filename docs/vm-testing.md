@@ -2,7 +2,7 @@
 
 ## 目标
 
-这份手册描述当前已落地的两层测试体系、PR 阻塞运行方式、长时回归运行方式，以及未来接入 CI 的建议路线。
+这份手册描述当前已落地的两层测试体系、运行方式，以及未来接入 CI 的建议路线。
 
 当前唯一真值环境是 **Mac + QEMU + OpenWrt ARM VM**。UTM 只用于人工调试，不作为验收结果来源。若要上 CI，需要 **自托管 Apple Silicon runner**，不能假设云 CI 自带可用执行环境。
 
@@ -21,6 +21,15 @@
 2. 已具备 OpenWrt ARM VM 所需依赖与本地权限。
 3. 仓库中的 OpenWrt VM 脚本可正常执行，尤其是 `scripts/openwrt-vm/test-common.sh --ensure-vm-ready`。
 4. `/api/refresh-route` 必须走 fixture seam，不能把公网 APNIC 当成测试依赖。
+
+首次运行前先构建带 `kmod-nft-tproxy` 的镜像（官方镜像没有这个模块，代理规则装不上），再用它启动 VM：
+
+```sh
+bash scripts/openwrt-vm/build-imagebuilder-image.sh
+OPENWRT_IMAGE=.tmp/openwrt-vm/out/openwrt-vm-ci.img bash scripts/openwrt-vm/boot-vm.sh
+```
+
+`OPENWRT_IMAGE` 只对直接执行的 `boot-vm.sh` 有效。后面的测试脚本会沿用正在运行的 VM。
 
 其中，`bash scripts/openwrt-vm/test-common.sh --ensure-vm-ready` 是当前 VM readiness 与 deploy 真值入口。它会串行完成 boot、wait-ready、单二进制 deploy、首启自举，以及 canonical service wiring 断言。
 
@@ -53,21 +62,21 @@ cd portal && npm run test:component
 
 ### 第 2 层，VM 平台集成测试
 
-这层通过真实 OpenWrt VM 验证平台级行为，包括 `opkg` 生命周期（热插拔、安装、升级、卸载）以及 LuCI 入口探针。它不依赖浏览器，专注于 guest 副作用与平台集成正确性。
+这层通过真实 OpenWrt VM 验证平台级行为，包括热插拔、`opkg` 安装以及 LuCI 入口探针。它不依赖浏览器，专注于 guest 副作用与平台集成正确性。
 
 入口命令：
 
 ```sh
 bash scripts/openwrt-vm/test-common.sh --ensure-vm-ready
+bash scripts/openwrt-vm/test-hotplug.sh
 bash scripts/openwrt-vm/test-ipk-install.sh --service-only
-bash scripts/openwrt-vm/test-ipk-upgrade-uninstall.sh
 bash scripts/openwrt-vm/test-luci-proxy-probe.sh
 ```
 
 适用场景：
 
-- IPK 打包与 opkg 安装/升级/卸载流程验证
-- 配置持久化、LuCI 缓存清理等平台级回归
+- 热插拔、代理开关与策略路由验证
+- IPK 打包与 opkg 安装流程验证
 - LuCI/uhttpd 同源承载可行性探针
 
 ## VM readiness 与 deploy 真值
@@ -113,57 +122,18 @@ bash scripts/openwrt-vm/test-luci-proxy-probe.sh --force-negative
   - 负路径时额外写 `.sisyphus/evidence/task-1-luci-proxy-probe-error.txt`
 - `--force-negative` 用于强制演练失败分支，并显式打出 Task 9 fallback marker。
 
-## ipk 分发与 LuCI 回归测试
-
-随着 ipk 分发路径的引入，测试体系新增了针对 `opkg` 生命周期和 LuCI 入口的回归验证。
-
-### opkg install 与 LuCI fallback 回归
-
-验证 `opkg install` 流程以及在 `SAME_ORIGIN_SUPPORTED=0` 模式下的 LuCI 降级表现。
-
-入口命令：
+## ipk 安装回归
 
 ```sh
 bash scripts/openwrt-vm/test-ipk-install.sh --service-only
-bash scripts/openwrt-vm/test-luci-entry.sh
 ```
 
-行为约定：
+- 先调用 `bash scripts/openwrt-vm/test-common.sh --ensure-vm-ready`。
+- 本地构建 `transparent-proxy` ipk，在 VM 上执行 `opkg install`。
+- 验证 canonical service 资产、服务已启用并在运行、没有装上 LuCI 文件，以及 `/api/status` 返回 200。
+- 证据写入 `.sisyphus/evidence/task-10-service-only.txt`。
 
-- 两个脚本都会先调用 `bash scripts/openwrt-vm/test-common.sh --ensure-vm-ready`。
-- `test-ipk-install.sh --service-only`：
-  - 本地构建 `transparent-proxy` ipk；
-  - 在 VM 上执行 `opkg install`；
-  - 验证 canonical service 资产、`/api/status` 健康检查，以及"未安装 LuCI 包时 LuCI 路由保持 404"；
-  - 证据写入 `.sisyphus/evidence/task-10-service-only.txt`。
-- `test-luci-entry.sh`：
-  - 本地构建 `transparent-proxy` 与 `luci-app-transparent-proxy` ipk；
-  - 在 VM 上安装 service + LuCI 包；
-  - 验证 `/api/status` 健康、LuCI route 存在、fallbackNotice/fallbackTarget 已注入，以及交付的 LuCI view JS 继续锁定 fallback-only 语义；
-  - 证据写入 `.sisyphus/evidence/task-10-luci-entry.txt`。
-
-### 升级、卸载与缓存失效回归
-
-验证 `opkg upgrade` 和 `opkg remove` 流程，确保配置持久化和 LuCI 缓存清理。
-
-入口命令：
-
-```sh
-bash scripts/openwrt-vm/test-ipk-upgrade-uninstall.sh
-```
-
-行为约定：
-
-- 脚本会先调用 `bash scripts/openwrt-vm/test-common.sh --ensure-vm-ready`。
-- 之后会分别构建 old/new 两组 `transparent-proxy` 与 `luci-app-transparent-proxy` ipk，并在 VM 中固定验证以下回归点：
-  1. **配置持久化**：升级 `transparent-proxy` 时，用户编辑过的 `config.yaml` 保持字节级不变。
-  2. **缓存清理**：升级 `luci-app-transparent-proxy` 时，自动清理 `/tmp/luci-indexcache.*` 与 `/tmp/luci-modulecache/`，确保 UI 不会出现白屏或旧版本残留。
-  3. **卸载回归**：卸载 `luci-app-transparent-proxy` 后，服务仍可通过 `http://127.0.0.1:1444` 独立访问，且 LuCI 路由回到 `404`。
-  4. **部分卸载**：卸载 `transparent-proxy` 后，LuCI 路由应消失或返回降级说明页，不得出现 5xx 错误。
-- 证据写入：
-  - `.sisyphus/evidence/task-11-upgrade-cache.txt`
-  - `.sisyphus/evidence/task-11-upgrade-cache.png`
-  - `.sisyphus/evidence/task-11-uninstall.txt`
+升级和卸载没有 VM 测试。
 
 ## fixture seam，与公网解耦
 
@@ -190,71 +160,13 @@ bash scripts/openwrt-vm/test-ipk-upgrade-uninstall.sh
 - `TP_REFRESH_ROUTE_FIXTURE`：`refresh-route` 默认 fixture 文件。
 - `TP_CHNROUTE_FIXTURE_PATH`：chnroute fixture 文件路径。
 
-## PR 阻塞，与长时回归
-
-### PR 阻塞，blocking
-
-PR 阻塞应跑最短但仍覆盖两层真值的组合：
+## 单入口
 
 ```sh
-bash scripts/openwrt-vm/test-all.sh --tier blocking
+bash scripts/openwrt-vm/test-all.sh
 ```
 
-等价串行步骤为：
-
-```sh
-cd server && go test ./...
-cd portal && npm run test:component
-bash scripts/openwrt-vm/test-common.sh --ensure-vm-ready
-bash scripts/openwrt-vm/test-ipk-install.sh --service-only
-```
-
-适合放进 PR 阻塞的原因：
-
-- 先用快速层尽早发现后端/前端逻辑回归（包括 API 端点契约验证）
-- 再用 `scripts/openwrt-vm/test-common.sh --ensure-vm-ready` 固定单文件 deploy 与 canonical wiring 真值
-- 再验证 IPK 安装与 service 启动的平台集成正确性
-
-### 长时回归，regression
-
-长时回归应跑完整回归分层：
-
-```sh
-bash scripts/openwrt-vm/test-all.sh --tier regression
-```
-
-等价串行步骤为：
-
-```sh
-cd server && go test ./...
-cd portal && npm run test:component
-bash scripts/openwrt-vm/test-common.sh --ensure-vm-ready
-bash scripts/openwrt-vm/test-ipk-install.sh --service-only
-bash scripts/openwrt-vm/test-ipk-upgrade-uninstall.sh
-bash scripts/openwrt-vm/test-luci-proxy-probe.sh
-```
-
-适合在以下时机执行：
-
-- 合并前人工回归
-- 夜间或长时本地回归
-- 自托管 runner 上的定时回归
-
-## tier 单入口
-
-仓库提供统一串行入口：
-
-```sh
-bash scripts/openwrt-vm/test-all.sh --tier blocking
-bash scripts/openwrt-vm/test-all.sh --tier regression
-```
-
-行为约定：
-
-- `--tier blocking`：Go 测试 -> 组件 -> VM ready / 单文件 deploy 断言 -> IPK install blocking
-- `--tier regression`：Go 测试 -> 组件 -> VM ready / 单文件 deploy 断言 -> IPK install -> upgrade/uninstall -> LuCI probe
-- 任一步失败即退出，适合本地和未来 CI 直接复用
-- 该脚本只编排现有入口，不改变既有测试语义
+依次执行 Go 测试 -> hotplug -> IPK install -> LuCI probe，任一步失败即退出。它不跑前端组件测试，需要另外执行 `cd portal && npm run test:component`。LuCI 探针退出码 20（不支持）按通过处理。
 
 ## artifacts 位置
 
@@ -288,19 +200,8 @@ cd portal && npm run test:component
 需要完整真值验证时再跑：
 
 ```sh
-bash scripts/openwrt-vm/test-common.sh --ensure-vm-ready
-bash scripts/openwrt-vm/test-all.sh --tier blocking
+bash scripts/openwrt-vm/test-all.sh
 ```
-
-需要更长回归时再跑：
-
-```sh
-bash scripts/openwrt-vm/test-all.sh --tier regression
-```
-
-### 面向 PR 的建议
-
-建议把 `blocking` 作为 PR 阻塞线，把 `regression` 作为人工或定时回归线。当前不要直接假设现有云 CI 能承载 OpenWrt ARM VM。
 
 ## 失败排查顺序
 
@@ -308,7 +209,7 @@ bash scripts/openwrt-vm/test-all.sh --tier regression
 
 1. **快速层**：先确认 `cd server && go test ./...` 和 `cd portal && npm run test:component` 是否通过。Go 测试失败通常意味着 API 端点契约、nftables 逻辑或健康检查行为有问题；前端测试失败意味着组件状态、渲染或交互语义有问题。
 2. **VM readiness / deploy 层**：再看 `bash scripts/openwrt-vm/test-common.sh --ensure-vm-ready`，先确认单二进制上传、首启自举、canonical wiring 是否成立。
-3. **平台集成层**：然后看 `test-ipk-install.sh`、`test-ipk-upgrade-uninstall.sh` 等。如果这里已经失败，排查 IPK 打包、opkg 生命周期和 guest 副作用。
+3. **平台集成层**：然后看 `test-hotplug.sh`、`test-ipk-install.sh` 等。如果这里已经失败，排查 IPK 打包、opkg 生命周期和 guest 副作用。
 4. **VM artifacts**：最后看 `.tmp/openwrt-vm/artifacts/`、`.tmp/openwrt-vm/logs/`、guest 侧收集结果，确认是不是 VM 未就绪、单文件 deploy 未完成、首启自举失败或 OpenWrt 侧命令失败。
 
 一句话版顺序：**Go/组件 -> ensure-vm-ready -> 平台集成 -> VM artifacts**。
@@ -322,18 +223,13 @@ bash scripts/openwrt-vm/test-all.sh --tier regression
 1. **Tier 1，轻量阻塞**
    - 先在普通环境跑 `cd server && go test ./...` 和 `cd portal && npm run test:component`
    - 这层不要求 VM，涵盖所有 API 契约验证
-2. **Tier 2，VM-backed PR 阻塞**
-    - 在自托管 Apple Silicon runner 上跑 `bash scripts/openwrt-vm/test-all.sh --tier blocking`
-    - 其真值前提仍是 `scripts/openwrt-vm/test-common.sh --ensure-vm-ready` 所代表的单文件安装契约
-    - 这是最有价值的 PR 真值阻塞线
-3. **Tier 3，定时或人工长时回归**
-   - 在同类 runner 上跑 `bash scripts/openwrt-vm/test-all.sh --tier regression`
-   - 适合 nightly、release candidate、合并前人工确认
+2. **Tier 2，VM-backed**
+   - 在自托管 Apple Silicon runner 上跑 `bash scripts/openwrt-vm/test-all.sh`
+   - 其真值前提仍是 `scripts/openwrt-vm/test-common.sh --ensure-vm-ready` 所代表的单文件安装契约
 
 不建议：
 
 - 假设 GitHub-hosted 或其他云 runner 默认带有可用 Apple Silicon + QEMU + OpenWrt VM 能力
-- 把 regression 直接塞进每个 PR 的阻塞链路，导致反馈时间过长
 
 ## 常用命令速查
 
@@ -352,10 +248,6 @@ bash scripts/openwrt-vm/test-luci-proxy-probe.sh --force-negative
 # IPK 安装回归
 bash scripts/openwrt-vm/test-ipk-install.sh --service-only
 
-# IPK 升级与卸载回归
-bash scripts/openwrt-vm/test-ipk-upgrade-uninstall.sh
-
-# tier 单入口
-bash scripts/openwrt-vm/test-all.sh --tier blocking
-bash scripts/openwrt-vm/test-all.sh --tier regression
+# 单入口
+bash scripts/openwrt-vm/test-all.sh
 ```

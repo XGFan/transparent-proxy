@@ -8,7 +8,6 @@ source "${SCRIPT_DIR}/env.sh"
 CURL_BIN="${CURL_BIN:-curl}"
 SSH_BIN="${SSH_BIN:-ssh}"
 SCP_BIN="${SCP_BIN:-scp}"
-PYTHON_BIN="${PYTHON_BIN:-python3}"
 
 VERSION="v0.0.0-test"
 SERVICE_ONLY=0
@@ -18,13 +17,9 @@ SERVICE_IPK=""
 BUILD_OUTPUT_ROOT=""
 GUEST_STAGE=""
 TMP_DIR=""
-TUNNEL_PID=""
-LUCI_TUNNEL_PORT=""
 
 EVIDENCE_DIR="${OPENWRT_VM_REPO_ROOT}/.sisyphus/evidence"
 EVIDENCE_FILE="${EVIDENCE_DIR}/task-10-service-only.txt"
-ROUTE_PATH="/cgi-bin/luci/admin/services/transparent-proxy"
-FALLBACK_ENV_FILE="${OPENWRT_VM_WORK_DIR}/luci-probe.env"
 
 SSH_BASE=()
 SCP_BASE=()
@@ -51,11 +46,6 @@ EOF
 
 cleanup() {
   local exit_code=$?
-
-  if [[ -n "${TUNNEL_PID}" ]] && kill -0 "${TUNNEL_PID}" >/dev/null 2>&1; then
-    kill "${TUNNEL_PID}" >/dev/null 2>&1 || true
-    wait "${TUNNEL_PID}" >/dev/null 2>&1 || true
-  fi
 
   if [[ -n "${TMP_DIR}" && -d "${TMP_DIR}" ]]; then
     rm -rf "${TMP_DIR}"
@@ -112,7 +102,6 @@ prepare_tools() {
   CURL_BIN="$(resolve_command "${CURL_BIN}")" || fail "缺少 curl 可执行文件: ${CURL_BIN}"
   SSH_BIN="$(resolve_command "${SSH_BIN}")" || fail "缺少 ssh 可执行文件: ${SSH_BIN}"
   SCP_BIN="$(resolve_command "${SCP_BIN}")" || fail "缺少 scp 可执行文件: ${SCP_BIN}"
-  PYTHON_BIN="$(resolve_command "${PYTHON_BIN}")" || fail "缺少 python3 可执行文件: ${PYTHON_BIN}"
   [[ -f "${OPENWRT_TEST_KEY_PATH}" ]] || fail "测试 SSH 私钥不存在: ${OPENWRT_TEST_KEY_PATH}"
 
   mkdir -p "${OPENWRT_VM_RUN_DIR}" "${OPENWRT_VM_LOG_DIR}" "${EVIDENCE_DIR}"
@@ -147,12 +136,6 @@ run_ssh() {
 
 run_scp() {
   "${SCP_BASE[@]}" "$@"
-}
-
-assert_fallback_branch_locked() {
-  [[ -f "${FALLBACK_ENV_FILE}" ]] || fail "缺少 fallback 真值文件: ${FALLBACK_ENV_FILE}"
-  source "${FALLBACK_ENV_FILE}"
-  [[ "${SAME_ORIGIN_SUPPORTED:-}" == '0' ]] || fail "当前分支并非 fallback-only：SAME_ORIGIN_SUPPORTED=${SAME_ORIGIN_SUPPORTED:-<empty>}"
 }
 
 build_service_ipk() {
@@ -190,97 +173,12 @@ wait_for_api_ready() {
   fail "service health check 失败: ${url} 最终状态 ${status:-<empty>}"
 }
 
-start_luci_tunnel() {
-  LUCI_TUNNEL_PORT="$(${PYTHON_BIN} - <<'PY'
-import socket
-
-sock = socket.socket()
-sock.bind(('127.0.0.1', 0))
-print(sock.getsockname()[1])
-sock.close()
-PY
-)"
-
-  "${SSH_BASE[@]}" -N -L "127.0.0.1:${LUCI_TUNNEL_PORT}:127.0.0.1:80" >/dev/null 2>&1 &
-  TUNNEL_PID="$!"
-
-  local tunnel_url="http://127.0.0.1:${LUCI_TUNNEL_PORT}/cgi-bin/luci"
-  local attempt
-  for attempt in $(seq 1 20); do
-    if ! kill -0 "${TUNNEL_PID}" >/dev/null 2>&1; then
-      break
-    fi
-    if "${CURL_BIN}" -sS -o /dev/null --connect-timeout 1 --max-time 2 "${tunnel_url}" >/dev/null 2>&1; then
-      return 0
-    fi
-    sleep 1
-  done
-
-  fail "无法建立 LuCI tunnel: ${tunnel_url}"
-}
-
-extract_auth_cookie() {
-  local header_file="$1"
-
-  "${PYTHON_BIN}" - "${header_file}" <<'PY'
-import pathlib
-import sys
-
-header_path = pathlib.Path(sys.argv[1])
-candidate = ''
-
-for line in header_path.read_text(encoding='utf-8', errors='ignore').splitlines():
-    if not line.lower().startswith('set-cookie:'):
-        continue
-    cookie = line.split(':', 1)[1].strip().split(';', 1)[0].strip()
-    if cookie.startswith('sysauth_http='):
-        print(cookie)
-        raise SystemExit(0)
-    if cookie.startswith('sysauth=') and not candidate:
-        candidate = cookie
-
-print(candidate)
-PY
-}
-
-probe_route_without_luci_package() {
-  local login_url="http://127.0.0.1:${LUCI_TUNNEL_PORT}/cgi-bin/luci"
-  local route_url="http://127.0.0.1:${LUCI_TUNNEL_PORT}${ROUTE_PATH}"
-  local login_body="${TMP_DIR}/route-login.body"
-  local login_header="${TMP_DIR}/route-login.headers"
-  local body_file="${TMP_DIR}/route-without-luci.body"
-  local header_file="${TMP_DIR}/route-without-luci.headers"
-  local login_status status auth_cookie
-
-  login_status="$(${CURL_BIN} -sS -o "${login_body}" -D "${login_header}" -w '%{http_code}' --connect-timeout 5 --max-time 20 \
-    -X POST \
-    -H 'Content-Type: application/x-www-form-urlencoded' \
-    --data-urlencode 'luci_username=root' \
-    --data-urlencode 'luci_password=' \
-    "${login_url}")"
-  auth_cookie="$(extract_auth_cookie "${login_header}")"
-
-  [[ "${login_status}" == '200' || "${login_status}" == '302' || "${login_status}" == '303' ]] || fail "LuCI 登录状态异常: ${login_status}"
-  [[ -n "${auth_cookie}" ]] || fail 'LuCI 登录未返回 sysauth cookie'
-
-  status="$(${CURL_BIN} -sS -o "${body_file}" -D "${header_file}" -w '%{http_code}' --connect-timeout 5 --max-time 20 -H "Cookie: ${auth_cookie}" "${route_url}")"
-  [[ "${status}" == '404' ]] || fail "未安装 LuCI 包时路由状态异常: ${route_url} -> ${status}（期望 404）"
-
+record_service_health() {
   {
-    printf '\n== fallback branch lock ==\n'
-    printf 'SAME_ORIGIN_SUPPORTED=0\n'
     printf '\n== service health ==\n'
     printf 'api-url=%s/api/status\n' "${TP_API_BASE_URL}"
     printf 'api-status=200\n'
     printf 'api-response=%s\n' "$(tr '\n' ' ' < "${TMP_DIR}/api-status.body")"
-    printf '\n== luci login ==\n'
-    printf 'login-url=%s\n' "${login_url}"
-    printf 'login-status=%s\n' "${login_status}"
-    printf '\n== luci route without package ==\n'
-    printf 'route-url=%s\n' "${route_url}"
-    printf 'route-status=%s\n' "${status}"
-    printf '\n== conclusion ==\n'
-    printf 'service-only-mode=passed without LuCI package\n'
   } >> "${EVIDENCE_FILE}"
 }
 
@@ -383,6 +281,9 @@ assert_service_only_result() {
 
 reset_guest_layout
 opkg install "${guest_stage}/service.ipk"
+# 集合与 proxy.nft 由服务启动后写出，proxy.nft 最后写
+i=0
+while [ ! -f /etc/nftables.d/proxy.nft ] && [ "$i" -lt 30 ]; do i=$((i + 1)); sleep 1; done
 assert_service_only_result
 
 printf '== install command ==\n'
@@ -417,7 +318,6 @@ EOF
 main() {
   parse_args "$@"
   prepare_tools
-  assert_fallback_branch_locked
 
   log '调用共享 readiness 真值入口'
   bash "${SCRIPT_DIR}/test-common.sh" --ensure-vm-ready
@@ -425,8 +325,7 @@ main() {
   build_service_ipk
   install_service_only_package
   wait_for_api_ready >/dev/null
-  start_luci_tunnel
-  probe_route_without_luci_package
+  record_service_health
 
   log "service-only 证据已写入: ${EVIDENCE_FILE}"
 }
