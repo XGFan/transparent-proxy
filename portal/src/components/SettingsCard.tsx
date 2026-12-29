@@ -94,9 +94,16 @@ export function SettingsCard({ checkerStatus }: Props) {
         </span>
       </div>
 
-      {message && (
-        <div className={`notice ${message.type === 'success' ? 'notice-ok' : 'notice-err'}`}>{message.text}</div>
-      )}
+      <div aria-live="polite" aria-atomic="true">
+        {message && message.type === 'success' && (
+          <div role="status" className="notice notice-ok">{message.text}</div>
+        )}
+      </div>
+      <div aria-live="assertive" aria-atomic="true">
+        {message && message.type === 'error' && (
+          <div role="alert" className="notice notice-err">{message.text}</div>
+        )}
+      </div>
 
       <div className="grid-cards">
         {/* 代理设置 */}

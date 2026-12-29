@@ -83,14 +83,20 @@ export function TpPanel() {
   }, []);
 
   if (loading && !status) {
-    return <div className="panel" aria-busy="true">加载中...</div>;
+    return (
+      <div className="panel" role="status" aria-live="polite" aria-busy="true">
+        加载中...
+      </div>
+    );
   }
 
   if (error && !status) {
     // 面板不渲染组件名（视觉语言 §1，宿主已给身份），失败态就是一条 notice + 重试。
     return (
       <div className="panel">
-        <div className="notice notice-err">{error}</div>
+        <div className="notice notice-err" role="alert" aria-live="assertive">
+          {error}
+        </div>
         <button type="button" className="secondary" onClick={refresh}>重试</button>
       </div>
     );
@@ -110,11 +116,16 @@ export function TpPanel() {
           </div>
         </div>
 
-        {notice && (
-          <div className={`notice ${notice.type === 'success' ? 'notice-ok' : 'notice-err'}`}>
-            {notice.text}
-          </div>
-        )}
+        <div role="status" aria-live="polite" aria-atomic="true">
+          {notice && notice.type === 'success' && (
+            <div className="notice notice-ok">{notice.text}</div>
+          )}
+        </div>
+        <div role="alert" aria-live="assertive" aria-atomic="true">
+          {notice && notice.type === 'error' && (
+            <div className="notice notice-err">{notice.text}</div>
+          )}
+        </div>
       </section>
 
       <SettingsCard checkerStatus={status?.checker} />

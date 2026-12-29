@@ -10,13 +10,19 @@ export function TpCard() {
   const { status, loading, error, refresh } = useStatus();
 
   if (loading && !status) {
-    return <div aria-busy="true">加载中...</div>;
+    return (
+      <div role="status" aria-live="polite" aria-busy="true">
+        加载中...
+      </div>
+    );
   }
 
   if (error && !status) {
     return (
       <div>
-        <p className="muted">{error}</p>
+        <p className="muted" role="alert" aria-live="assertive">
+          {error}
+        </p>
         <button type="button" className="secondary" onClick={refresh}>重试</button>
       </div>
     );

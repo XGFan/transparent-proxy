@@ -35,16 +35,28 @@ export function RuleSets({ rules, drafts, feedback, onDraftChange, onAdd, onRemo
         <h2 className="section-title">规则集</h2>
       </div>
 
-      {(feedback.loading || feedback.error || feedback.success) && (
-        <div className={`notice ${feedback.error ? 'notice-err' : feedback.success ? 'notice-ok' : ''}`}>
-          {feedback.loading && <span>处理中...</span>}
-          {feedback.error && <span>{feedback.error}</span>}
-          {feedback.success && <span>{feedback.success}</span>}
-          {!feedback.loading && (
+      <div aria-live="polite" aria-atomic="true">
+        {(feedback.loading || feedback.success) && (
+          <div
+            role="status"
+            className={`notice ${feedback.success ? 'notice-ok' : ''}`}
+          >
+            {feedback.loading && <span>处理中...</span>}
+            {feedback.success && <span>{feedback.success}</span>}
+            {!feedback.loading && (
+              <button type="button" className="secondary outline btn-inline" onClick={onClearFeedback} aria-label="关闭">×</button>
+            )}
+          </div>
+        )}
+      </div>
+      <div aria-live="assertive" aria-atomic="true">
+        {feedback.error && (
+          <div role="alert" className="notice notice-err">
+            <span>{feedback.error}</span>
             <button type="button" className="secondary outline btn-inline" onClick={onClearFeedback} aria-label="关闭">×</button>
-          )}
-        </div>
-      )}
+          </div>
+        )}
+      </div>
 
       <div className="grid-cards">
         {rules?.map(set => (
@@ -58,7 +70,7 @@ export function RuleSets({ rules, drafts, feedback, onDraftChange, onAdd, onRemo
             </header>
 
             {set.error ? (
-              <div className="notice notice-err">{set.error}</div>
+              <div className="notice notice-err" role="alert">{set.error}</div>
             ) : (
               <>
                 {set.elems && set.elems.length > 0 ? (

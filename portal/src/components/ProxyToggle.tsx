@@ -24,7 +24,9 @@ export function ProxyToggle({ proxy, updating, onToggle }: ProxyToggleProps) {
       <span className={`badge ${proxy?.enabled ? 'badge-ok' : 'badge-warn'}`}>
         {proxyStatusText(proxy)}
       </span>
-      {updating && <span className="muted">切换中...</span>}
+      <span role="status" aria-live="polite" aria-atomic="true">
+        {updating && <span className="muted">切换中...</span>}
+      </span>
     </div>
   );
 }
