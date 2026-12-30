@@ -42,6 +42,9 @@ describe('面板 custom element', () => {
     expect(el.shadowRoot).not.toBeNull();
     expect(el.shadowRoot!.querySelector('style')?.textContent).toContain('.pico');
     expect(el.shadowRoot!.querySelector('.pico')).not.toBeNull();
+    expect(el.shadowRoot!.querySelector('dl.kv')).not.toBeNull();
+    expect(el.shadowRoot!.querySelectorAll('dl.kv > dt.kv-key')).toHaveLength(3);
+    expect(el.shadowRoot!.querySelectorAll('dl.kv > dd.kv-val')).toHaveLength(3);
     expect(fetchMock.mock.calls[0]![0]).toBe('/tp/api/status');
   });
 

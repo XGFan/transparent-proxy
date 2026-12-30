@@ -244,16 +244,18 @@
   gap: var(--joy-space-1_5) var(--joy-space-3);
   margin: 0;
   padding: 0;
-  list-style: none;
 }
 
-/* 清除 Pico 给 li 加的默认 marker，防止 grid 布局下出现多余方块。 */
-.kv li,
+.kv dt,
+.kv dd {
+  margin: 0;
+}
+
+/* 清除 Pico 给 li 加的默认 marker，防止布局下出现多余方块。 */
 .rule-list li {
   list-style: none;
 }
 
-.kv li::marker,
 .rule-list li::marker {
   content: none;
 }

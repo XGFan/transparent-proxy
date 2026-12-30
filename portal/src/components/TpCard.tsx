@@ -32,18 +32,18 @@ export function TpCard() {
       {/* 不再渲染组件名标题：壳已在卡片上方放了同名链接（面板契约「卡片视觉基准 → 不重复组件名」）。
         * 原标题右侧的运行状态徽章也一并去掉——它与下方开关行的徽章同源同值（都是 proxyStatusText(status.proxy)），
         * 属于重复而非新信息，故按契约删除而不是转成单独一行。 */}
-      <ul className="kv">
-        <li className="kv-key">健康检查</li>
-        <li className="kv-val"><span className={checker.className}>{checker.text}</span></li>
-        <li className="kv-key">规则条目</li>
-        <li className="kv-val">{setCount}</li>
-        <li className="kv-key">透明代理</li>
-        <li className="kv-val">
+      <dl className="kv">
+        <dt className="kv-key">健康检查</dt>
+        <dd className="kv-val"><span className={checker.className}>{checker.text}</span></dd>
+        <dt className="kv-key">规则条目</dt>
+        <dd className="kv-val">{setCount}</dd>
+        <dt className="kv-key">透明代理</dt>
+        <dd className="kv-val">
           <span className={`badge ${status?.proxy?.enabled ? 'badge-ok' : 'badge-warn'}`}>
             {proxyStatusText(status?.proxy)}
           </span>
-        </li>
-      </ul>
+        </dd>
+      </dl>
     </div>
   );
 }
