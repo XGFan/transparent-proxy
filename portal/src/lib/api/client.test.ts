@@ -45,6 +45,25 @@ describe('createApiClient', () => {
     await expect(createApiClient('/api', onUnauthorized).getStatus())
       .rejects.toMatchObject({ code: 'unauthorized', status: 401 });
     expect(onUnauthorized).toHaveBeenCalledOnce();
+    expect(onUnauthorized).toHaveBeenCalledWith(false);
+  });
+
+  it('onUnauthorized 传参反映发起请求时是否携带了 key，不受请求期间存储变更影响', async () => {
+    let resolveFetch!: (res: Response) => void;
+    vi.stubGlobal('fetch', vi.fn().mockImplementation(() => new Promise<Response>(r => { resolveFetch = r; })));
+    const onUnauthorized = vi.fn();
+
+    const pendingNoKey = createApiClient('/api', onUnauthorized).getStatus();
+    setApiKey('saved-in-other-tab');
+    resolveFetch(jsonResponse({ code: 'unauthorized', message: 'unauthorized', data: {} }, 401));
+    await expect(pendingNoKey).rejects.toMatchObject({ code: 'unauthorized', status: 401 });
+    expect(onUnauthorized).toHaveBeenLastCalledWith(false);
+
+    const pendingWithKey = createApiClient('/api', onUnauthorized).getStatus();
+    setApiKey('');
+    resolveFetch(jsonResponse({ code: 'unauthorized', message: 'unauthorized', data: {} }, 403));
+    await expect(pendingWithKey).rejects.toMatchObject({ code: 'unauthorized', status: 403 });
+    expect(onUnauthorized).toHaveBeenLastCalledWith(true);
   });
 
   it('非 ok 信封抛出 APIError 并保留 code', async () => {

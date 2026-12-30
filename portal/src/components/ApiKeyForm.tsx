@@ -2,18 +2,18 @@ import { useState } from 'preact/hooks';
 import { getApiKey } from '../lib/api/client';
 
 interface Props {
+  rejected?: boolean;
   onSubmit: (key: string) => void;
 }
 
 /** 收到 401/403 时的面板内 key 输入界面。 */
-export function ApiKeyForm({ onSubmit }: Props) {
-  const [value, setValue] = useState(getApiKey());
+export function ApiKeyForm({ rejected = false, onSubmit }: Props) {
+  const [value, setValue] = useState(() => (rejected ? getApiKey() : ''));
 
   return (
     <article className="tp-authgate">
       <header>需要 API Key</header>
-      {/* 已经存过 key 还走到这里，说明它被拒绝了 */}
-      {getApiKey() && <div className="notice notice-err">API Key 不正确</div>}
+      {rejected && <div className="notice notice-err">API Key 不正确</div>}
       <form
         onSubmit={e => {
           e.preventDefault();

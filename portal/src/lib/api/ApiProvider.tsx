@@ -1,5 +1,5 @@
 import { ComponentChildren } from 'preact';
-import { useCallback, useMemo, useState } from 'preact/hooks';
+import { useCallback, useMemo, useRef, useState } from 'preact/hooks';
 import { createApiClient, setApiKey } from './client';
 import { ApiContext } from './context';
 import { ApiKeyForm } from '../../components/ApiKeyForm';
@@ -15,24 +15,30 @@ interface Props {
  */
 export function ApiProvider({ apiBase, children }: Props) {
   const [needKey, setNeedKey] = useState(false);
+  const [rejected, setRejected] = useState(false);
   // attempt 变化会重建 client 并重挂载子树，等价于「带新 key 重试」
   const [attempt, setAttempt] = useState(0);
+  const attemptRef = useRef(attempt);
+  attemptRef.current = attempt;
 
-  const handleUnauthorized = useCallback(() => setNeedKey(true), []);
-  const client = useMemo(
-    () => createApiClient(apiBase, handleUnauthorized),
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [apiBase, handleUnauthorized, attempt]
-  );
+  const client = useMemo(() => {
+    const clientAttempt = attempt;
+    return createApiClient(apiBase, (wasRejected: boolean) => {
+      if (attemptRef.current !== clientAttempt) return;
+      setRejected(prev => prev || wasRejected);
+      setNeedKey(true);
+    });
+  }, [apiBase, attempt]);
 
   const handleSubmit = useCallback((key: string) => {
     setApiKey(key);
     setNeedKey(false);
+    setRejected(false);
     setAttempt(n => n + 1);
   }, []);
 
   if (needKey) {
-    return <ApiKeyForm onSubmit={handleSubmit} />;
+    return <ApiKeyForm rejected={rejected} onSubmit={handleSubmit} />;
   }
 
   return (

@@ -161,9 +161,12 @@ export interface ApiClient {
 
 /**
  * 创建绑定到指定 apiBase 的客户端。
- * onUnauthorized：收到 401/403 时回调（面板据此渲染 key 输入界面）。
+ * onUnauthorized：收到 401/403 时回调，参数表示该次请求是否携带了 API Key（面板据此渲染 key 输入界面）。
  */
-export function createApiClient(apiBase: string, onUnauthorized?: () => void): ApiClient {
+export function createApiClient(
+  apiBase: string,
+  onUnauthorized?: (rejected: boolean) => void
+): ApiClient {
   const base = apiBase.replace(/\/+$/, '');
 
   async function apiRequest<T>(endpoint: string, options?: RequestInit): Promise<T> {
@@ -188,7 +191,7 @@ export function createApiClient(apiBase: string, onUnauthorized?: () => void): A
 
     // 401/403 先于 JSON 解析处理：反代可能返回非 envelope 响应
     if (response.status === 401 || response.status === 403) {
-      onUnauthorized?.();
+      onUnauthorized?.(Boolean(key));
       throw new APIError('unauthorized', 'API Key 无效或缺失', response.status);
     }
 
