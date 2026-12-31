@@ -9,7 +9,7 @@
     "build": "tsc -b && vite build && npm run build:verify",
     "build:verify": "node scripts/verify-build.mjs",
     "preview": "vite preview",
-    "test": "node scripts/test-compat.mjs",
+    "test": "vitest run",
     "test:component": "vitest run",
     "test:run": "vitest run",
     "lint": "eslint . --report-unused-disable-directives --max-warnings 0"
