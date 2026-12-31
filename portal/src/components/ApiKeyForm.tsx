@@ -7,13 +7,15 @@ interface Props {
 
 /** 收到 401/403 时的面板内 key 输入界面。 */
 export function ApiKeyForm({ onSubmit }: Props) {
-  const [value, setValue] = useState(getApiKey());
+  // 只在出现时读一次：别的标签页之后存了 key，不代表这里的被拒绝
+  const [stored] = useState(getApiKey);
+  const [value, setValue] = useState(stored);
 
   return (
     <article className="tp-authgate">
       <header>需要 API Key</header>
       {/* 已经存过 key 还走到这里，说明它被拒绝了 */}
-      {getApiKey() && <div className="notice notice-err">API Key 不正确</div>}
+      {stored && <div className="notice notice-err">API Key 不正确</div>}
       <form
         onSubmit={e => {
           e.preventDefault();

@@ -59,9 +59,11 @@ describe('面板 custom element', () => {
     expect(input).not.toBeNull();
     expect(el.shadowRoot!.querySelector('.notice-err')).toBeNull();
 
+    localStorage.setItem('tp.apiKey', 'saved-in-another-tab');
     input.value = 'wrong';
     input.dispatchEvent(new Event('input', { bubbles: true }));
     await flush();
+    expect(el.shadowRoot!.querySelector('.notice-err')).toBeNull();
     el.shadowRoot!.querySelector<HTMLButtonElement>('button[type="submit"]')!.click();
     await flush();
     expect(el.shadowRoot!.querySelector('.notice-err')?.textContent).toBe('API Key 不正确');
