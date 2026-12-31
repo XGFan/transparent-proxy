@@ -62,7 +62,7 @@ cd portal && npm run test:component
 
 ### 第 2 层，VM 平台集成测试
 
-这层通过真实 OpenWrt VM 验证平台级行为，包括热插拔、`opkg` 安装以及 LuCI 入口探针。它不依赖浏览器，专注于 guest 副作用与平台集成正确性。
+这层通过真实 OpenWrt VM 验证平台级行为，包括热插拔和 `opkg` 安装。它不依赖浏览器，专注于 guest 副作用与平台集成正确性。
 
 入口命令：
 
@@ -70,14 +70,12 @@ cd portal && npm run test:component
 bash scripts/openwrt-vm/test-common.sh --ensure-vm-ready
 bash scripts/openwrt-vm/test-hotplug.sh
 bash scripts/openwrt-vm/test-ipk-install.sh --service-only
-bash scripts/openwrt-vm/test-luci-proxy-probe.sh
 ```
 
 适用场景：
 
 - 热插拔、代理开关与策略路由验证
 - IPK 打包与 opkg 安装流程验证
-- LuCI/uhttpd 同源承载可行性探针
 
 ## VM readiness 与 deploy 真值
 
@@ -97,30 +95,6 @@ bash scripts/openwrt-vm/test-common.sh --ensure-vm-ready
 6. `test-common.sh` 最后断言 canonical layout 和 service wiring 已成立，其中 init 脚本必须包含 `/etc/transparent-proxy/server -c /etc/transparent-proxy/config.yaml`。
 
 因此，后续平台集成测试链路看到的 guest 状态，都是"复制单个二进制并触发首启自举"后的结果，而不是历史上的预装资产模型。
-
-## LuCI/uhttpd 同源承载可行性探针
-
-在推进 LuCI 入口方案前，先运行专用探针判断"是否能在当前 VM 镜像上通过 LuCI/uhttpd 暴露受保护同源子路径给 `transparent-proxy`"。
-
-入口命令：
-
-```sh
-bash scripts/openwrt-vm/test-luci-proxy-probe.sh
-bash scripts/openwrt-vm/test-luci-proxy-probe.sh --force-negative
-```
-
-行为约定：
-
-- 脚本会先调用 `bash scripts/openwrt-vm/test-common.sh --ensure-vm-ready` 作为 readiness 真值入口。
-- 输出二值结果：`SAME_ORIGIN_SUPPORTED=1` 或 `SAME_ORIGIN_SUPPORTED=0`。
-- **当前状态**：在当前 OpenWrt VM 镜像上，探针结果已锁定为 `SAME_ORIGIN_SUPPORTED=0`。这意味着 LuCI 插件目前仅支持 **fallback-only** 模式，即 LuCI 界面仅作为跳转到独立管理页面的入口。
-- 退出码契约：`0=支持`，`20=不支持（探针已完成并写出证据）`，`1=脚本执行失败`。
-- 机器可读结果写入：`.tmp/openwrt-vm/luci-probe.env`。
-- 证据写入：
-  - `.tmp/openwrt-vm/luci-probe-summary.txt`
-  - `.sisyphus/evidence/task-1-luci-proxy-probe.txt`
-  - 负路径时额外写 `.sisyphus/evidence/task-1-luci-proxy-probe-error.txt`
-- `--force-negative` 用于强制演练失败分支，并显式打出 Task 9 fallback marker。
 
 ## ipk 安装回归
 
@@ -166,7 +140,7 @@ bash scripts/openwrt-vm/test-ipk-install.sh --service-only
 bash scripts/openwrt-vm/test-all.sh
 ```
 
-依次执行 Go 测试 -> hotplug -> IPK install -> LuCI probe，任一步失败即退出。它不跑前端组件测试，需要另外执行 `cd portal && npm run test:component`。LuCI 探针退出码 20（不支持）按通过处理。
+依次执行 Go 测试 -> hotplug -> IPK install，任一步失败即退出。它不跑前端组件测试，需要另外执行 `cd portal && npm run test:component`。
 
 ## artifacts 位置
 
@@ -240,10 +214,6 @@ cd portal && npm run test:component
 
 # VM readiness / 单文件 deploy 真值入口
 bash scripts/openwrt-vm/test-common.sh --ensure-vm-ready
-
-# LuCI/uhttpd 同源承载可行性探针
-bash scripts/openwrt-vm/test-luci-proxy-probe.sh
-bash scripts/openwrt-vm/test-luci-proxy-probe.sh --force-negative
 
 # IPK 安装回归
 bash scripts/openwrt-vm/test-ipk-install.sh --service-only

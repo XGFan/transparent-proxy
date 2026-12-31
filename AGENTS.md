@@ -44,7 +44,7 @@ cd portal && npm start                                # 终端 2，访问 http:/
 
 ### OpenWrt VM 测试
 ```bash
-bash scripts/openwrt-vm/test-all.sh   # go test + VM 平台集成（hotplug、ipk 安装、LuCI 探针），先按 docs/vm-testing.md 准备镜像
+bash scripts/openwrt-vm/test-all.sh   # go test + VM 平台集成（hotplug、ipk 安装），先按 docs/vm-testing.md 准备镜像
 bash scripts/openwrt-vm/test-common.sh --ensure-vm-ready   # 单独拉起并部署 VM
 ```
 VM 地址等契约变量见 `scripts/openwrt-vm/env.sh`（`TP_API_BASE_URL`、`TP_UI_BASE_URL` 等）。
