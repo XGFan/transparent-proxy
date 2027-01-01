@@ -3,6 +3,7 @@ package main
 import (
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -210,6 +211,45 @@ func TestBuildDefaultConfig_IsValid(t *testing.T) {
 	_, err := ParseConfig(raw)
 	if err != nil {
 		t.Fatalf("BuildDefaultConfig produced invalid config: %v", err)
+	}
+
+	want := &AppConfig{
+		Version: ConfigVersion,
+		Listen:  DefaultListenAddr,
+		Proxy: ProxyConfig{
+			LanInterface: "br-lan",
+			DefaultPort:  1081,
+			ForcedPort:   1082,
+			SelfMark:     255,
+		},
+		Checker: CheckerConfig{
+			Enabled:          true,
+			Method:           "HEAD",
+			URL:              "http://www.google.com",
+			Timeout:          "10s",
+			Interval:         "30s",
+			FailureThreshold: 3,
+			OnFailure:        "disable",
+			BarkServer:       "https://api.day.app",
+		},
+		Nft: NftConfig{
+			StatePath: DefaultNftStatePath,
+			Sets:      append([]string(nil), requiredSets...),
+		},
+		ChnRoute: ChnRouteConfig{
+			AutoRefresh:     true,
+			RefreshInterval: "168h",
+		},
+	}
+	if !reflect.DeepEqual(c, want) {
+		t.Errorf("BuildDefaultConfig() =\n%+v\nwant:\n%+v", c, want)
+	}
+
+	// Mutating the returned Sets slice must not mutate package-level requiredSets.
+	firstSet := requiredSets[0]
+	c.Nft.Sets[0] = "mutated"
+	if requiredSets[0] != firstSet {
+		t.Errorf("mutating BuildDefaultConfig().Nft.Sets modified requiredSets[0] to %q", requiredSets[0])
 	}
 }
 

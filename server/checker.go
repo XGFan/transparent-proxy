@@ -214,7 +214,7 @@ func (c *Checker) checkOnce(ctx context.Context, config CheckerConfig, client *h
 		c.notifiedDown = false
 		c.mu.Unlock()
 
-		if actionErr := c.tryEnableProxy(); actionErr != nil {
+		if actionErr := c.SetProxyEnabled(true); actionErr != nil {
 			log.Printf("checker: enable proxy failed: %v", actionErr)
 			c.mu.Lock()
 			c.lastError = actionErr.Error()
@@ -268,40 +268,12 @@ func (c *Checker) checkOnce(ctx context.Context, config CheckerConfig, client *h
 		return
 	}
 
-	if actionErr := c.tryDisableProxy(); actionErr != nil {
+	if actionErr := c.SetProxyEnabled(false); actionErr != nil {
 		log.Printf("checker: disable proxy failed: %v", actionErr)
 		c.mu.Lock()
 		c.lastError = fmt.Sprintf("%s; %s", lastError, actionErr.Error())
 		c.mu.Unlock()
 	}
-}
-
-func (c *Checker) tryEnableProxy() error {
-	c.proxyMu.Lock()
-	defer c.proxyMu.Unlock()
-
-	enabled, err := c.nft.ProxyEnabled()
-	if err != nil {
-		return err
-	}
-	if !enabled {
-		return c.nft.EnableProxy()
-	}
-	return nil
-}
-
-func (c *Checker) tryDisableProxy() error {
-	c.proxyMu.Lock()
-	defer c.proxyMu.Unlock()
-
-	enabled, err := c.nft.ProxyEnabled()
-	if err != nil {
-		return err
-	}
-	if enabled {
-		return c.nft.DisableProxy()
-	}
-	return nil
 }
 
 func doCheckerRequest(ctx context.Context, config CheckerConfig, client *http.Client) (bool, error) {
