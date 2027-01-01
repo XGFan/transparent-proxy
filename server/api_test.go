@@ -45,7 +45,11 @@ func doRequest(router *gin.Engine, method, path, body string) *httptest.Response
 	} else {
 		reader = strings.NewReader("")
 	}
-	req := httptest.NewRequest(method, path, reader)
+	target := path
+	if strings.HasPrefix(target, "/") {
+		target = "http://127.0.0.1" + target
+	}
+	req := httptest.NewRequest(method, target, reader)
 	req.Header.Set("Content-Type", "application/json")
 	w := httptest.NewRecorder()
 	router.ServeHTTP(w, req)

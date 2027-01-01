@@ -11,7 +11,11 @@ import (
 
 // doRequestWithKey 与 doRequest 相同，额外带上 X-Api-Key 头（key 为空则不带）。
 func doRequestWithKey(router *gin.Engine, method, path, body, key string) *httptest.ResponseRecorder {
-	req := httptest.NewRequest(method, path, strings.NewReader(body))
+	target := path
+	if strings.HasPrefix(target, "/") {
+		target = "http://127.0.0.1" + target
+	}
+	req := httptest.NewRequest(method, target, strings.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
 	if key != "" {
 		req.Header.Set(apiKeyHeader, key)
@@ -95,8 +99,16 @@ func TestAPIKeyAuth_WriteEndpointProtected(t *testing.T) {
 
 // doRequestRaw 允许自定义 Content-Type / Origin，用来模拟跨站「简单请求」。
 func doRequestRaw(router *gin.Engine, method, path, body string, headers map[string]string) *httptest.ResponseRecorder {
-	req := httptest.NewRequest(method, path, strings.NewReader(body))
+	target := path
+	if strings.HasPrefix(target, "/") {
+		target = "http://127.0.0.1" + target
+	}
+	req := httptest.NewRequest(method, target, strings.NewReader(body))
 	for k, v := range headers {
+		if strings.EqualFold(k, "Host") {
+			req.Host = v
+			continue
+		}
 		req.Header.Set(k, v)
 	}
 	w := httptest.NewRecorder()
@@ -186,13 +198,12 @@ func TestWriteGuard_SameOriginAndHeaderlessAllowed(t *testing.T) {
 		name    string
 		headers map[string]string
 	}{
-		{"同源 Origin", map[string]string{"Content-Type": "application/json", "Origin": "http://example.com"}},
-		{"同源 Referer", map[string]string{"Content-Type": "application/json", "Referer": "http://example.com/panel"}},
+		{"同源 Origin", map[string]string{"Content-Type": "application/json", "Origin": "http://127.0.0.1"}},
+		{"同源 Referer", map[string]string{"Content-Type": "application/json", "Referer": "http://127.0.0.1/panel"}},
 		{"无 Origin/Referer（curl）", map[string]string{"Content-Type": "application/json"}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			// httptest.NewRequest 的默认 Host 是 example.com
 			w := doRequestRaw(router, "POST", "/api/rules/sync", "", tc.headers)
 			if w.Code != http.StatusOK {
 				t.Fatalf("status code = %d, want 200\nbody: %s", w.Code, w.Body.String())
@@ -305,5 +316,167 @@ func TestAPIKeyAuth_NotExposedByConfigAPI(t *testing.T) {
 	}
 	if app.Config().ApiKey != "s3cret" {
 		t.Errorf("api_key 被配置更新清空了: %q", app.Config().ApiKey)
+	}
+}
+
+func TestHostAllowed(t *testing.T) {
+	allowed := []string{"proxy.home.arpa", "Router-Custom."}
+	cases := []struct {
+		name string
+		host string
+		want bool
+	}{
+		{"ipv4 bare", "192.168.1.1", true},
+		{"ipv4 with port", "127.0.0.1:1444", true},
+		{"ipv6 bare", "[::1]", true},
+		{"ipv6 with port", "[::1]:1444", true},
+		{"ipv6 ula with port", "[fd00::1]:1444", true},
+		{"ipv6 unbracketed rejected", "::1", false},
+		{"ipv4 in brackets rejected", "[127.0.0.1]:1444", false},
+		{"localhost bare", "localhost", true},
+		{"localhost upper trailing dot", "LOCALHOST.:1444", true},
+		{"sub localhost", "tp.localhost:1444", true},
+		{"dot local", "router.local:1444", true},
+		{"dot local upper trailing dot", "ROUTER.LOCAL.", true},
+		{"dot lan", "openwrt.lan:1444", true},
+		{"bare dot local rejected", ".local", false},
+		{"bare dot lan rejected", ".lan", false},
+		{"double trailing dot rejected", "localhost..", false},
+		{"double dot rejected", "a..local", false},
+		{"configured allowed_hosts", "proxy.home.arpa:1444", true},
+		{"configured allowed_hosts case and dot", "PROXY.HOME.ARPA.", true},
+		{"configured single label", "router-custom:1444", true},
+		{"unconfigured single label rejected", "router:1444", false},
+		{"external domain rejected", "inert-rebind.invalid:1444", false},
+		{"external domain bare rejected", "evil.example", false},
+		{"localhost prefix spoof rejected", "localhost.evil.com:1444", false},
+		{"local suffix spoof rejected", "router.local.evil.com:1444", false},
+		{"embedded userinfo rejected", "localhost@evil.com:1444", false},
+		{"embedded userinfo reverse rejected", "evil.com@localhost:1444", false},
+		{"empty port rejected", "127.0.0.1:", false},
+		{"bad port alpha rejected", "localhost:abc", false},
+		{"bad port zero rejected", "localhost:0", false},
+		{"bad port overflow rejected", "localhost:65536", false},
+		{"path in host rejected", "localhost:1444/api", false},
+		{"empty host rejected", "", false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := hostAllowed(tc.host, allowed); got != tc.want {
+				t.Fatalf("hostAllowed(%q) = %v, want %v", tc.host, got, tc.want)
+			}
+		})
+	}
+}
+
+func TestOriginHostMatches(t *testing.T) {
+	cases := []struct {
+		name   string
+		origin string
+		host   string
+		want   bool
+	}{
+		{"ipv4 match", "http://127.0.0.1:1444", "127.0.0.1:1444", true},
+		{"ipv6 canonical match", "http://[0:0:0:0:0:0:0:1]:1444", "[::1]:1444", true},
+		{"case and trailing dot match", "http://LOCALHOST.:1444", "localhost:1444", true},
+		{"referer with path match", "http://router.local:1444/panel?x=1", "ROUTER.LOCAL.:1444", true},
+		{"port mismatch", "http://localhost:8080", "localhost:1444", false},
+		{"null origin rejected", "null", "localhost:1444", false},
+		{"missing scheme rejected", "localhost:1444", "localhost:1444", false},
+		{"non-http scheme rejected", "javascript:alert(1)", "localhost:1444", false},
+		{"userinfo rejected", "http://user@localhost:1444", "localhost:1444", false},
+		{"malformed host rejected", "http://localhost:1444", "localhost:bad", false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := originHostMatches(tc.origin, tc.host); got != tc.want {
+				t.Fatalf("originHostMatches(%q, %q) = %v, want %v", tc.origin, tc.host, got, tc.want)
+			}
+		})
+	}
+}
+
+func TestHostGuard_RebindRejectedAndLocalAllowed(t *testing.T) {
+	app := testApp(t)
+	app.config.AllowedHosts = []string{"proxy.home.arpa"}
+	if err := app.nft.EnsureSetsExist(app.Config().Nft.Sets); err != nil {
+		t.Fatalf("EnsureSetsExist: %v", err)
+	}
+	router := testRouter(app)
+
+	t.Run("external host rejected on reads and writes", func(t *testing.T) {
+		reqs := []struct {
+			method, path, body string
+		}{
+			{"GET", "/api/config", ""},
+			{"GET", "/api/status", ""},
+			{"PUT", "/api/proxy", `{"enabled":false}`},
+			{"POST", "/api/rules/sync", ""},
+		}
+		for _, tc := range reqs {
+			headers := map[string]string{
+				"Host":   "inert-rebind.invalid:1444",
+				"Origin": "http://inert-rebind.invalid:1444",
+			}
+			if tc.method != "GET" {
+				headers["Content-Type"] = "application/json"
+			}
+			w := doRequestRaw(router, tc.method, tc.path, tc.body, headers)
+			if w.Code != http.StatusForbidden {
+				t.Fatalf("%s %s with rebound Host = %d, want 403 (body=%s)", tc.method, tc.path, w.Code, w.Body.String())
+			}
+		}
+	})
+
+	t.Run("local and configured hosts allowed", func(t *testing.T) {
+		for _, host := range []string{"127.0.0.1:1444", "[::1]:1444", "localhost:1444", "router.local:1444", "PROXY.HOME.ARPA.:1444"} {
+			w := doRequestRaw(router, "PUT", "/api/proxy", `{"enabled":false}`, map[string]string{
+				"Host":         host,
+				"Origin":       "http://" + host,
+				"Content-Type": "application/json",
+			})
+			if w.Code != http.StatusOK {
+				t.Fatalf("Host %q = %d, want 200 (body=%s)", host, w.Code, w.Body.String())
+			}
+		}
+	})
+
+	t.Run("external host allowed when api_key is set and provided", func(t *testing.T) {
+		app.config.ApiKey = "s3cret"
+		w := doRequestRaw(router, "PUT", "/api/proxy", `{"enabled":false}`, map[string]string{
+			"Host":         "proxy.public.example.com",
+			"Content-Type": "application/json",
+			apiKeyHeader:   "s3cret",
+		})
+		if w.Code != http.StatusOK {
+			t.Fatalf("with api_key and external Host = %d, want 200 (body=%s)", w.Code, w.Body.String())
+		}
+	})
+}
+
+func TestAllowedHosts_ConfigParseAndPreservedOnUpdate(t *testing.T) {
+	cfg, err := ParseConfig([]byte("version: 1\nallowed_hosts:\n  - \" Proxy.Home.Arpa. \"\n  - router\n"))
+	if err != nil {
+		t.Fatalf("ParseConfig: %v", err)
+	}
+	if len(cfg.AllowedHosts) != 2 || cfg.AllowedHosts[0] != "proxy.home.arpa" || cfg.AllowedHosts[1] != "router" {
+		t.Fatalf("AllowedHosts = %v, want [proxy.home.arpa router]", cfg.AllowedHosts)
+	}
+	if _, err := ParseConfig([]byte("version: 1\nallowed_hosts:\n  - \"bad:1444\"\n")); err == nil {
+		t.Fatal("expected error for allowed_hosts entry with port")
+	}
+
+	app := testApp(t)
+	app.config.AllowedHosts = []string{"proxy.home.arpa"}
+	router := testRouter(app)
+	body := `{"listen":":1444","proxy":{"lan_interface":"br-lan","default_port":1081,"forced_port":1082,"self_mark":255},` +
+		`"checker":{"enabled":false,"method":"HEAD","url":"http://www.google.com","timeout":"10s","interval":"30s","failure_threshold":3},` +
+		`"chnroute":{"auto_refresh":true,"refresh_interval":"168h"}}`
+	w := doRequest(router, "PUT", "/api/config", body)
+	if w.Code != http.StatusOK {
+		t.Fatalf("PUT /api/config = %d, want 200 (body=%s)", w.Code, w.Body.String())
+	}
+	if len(app.Config().AllowedHosts) != 1 || app.Config().AllowedHosts[0] != "proxy.home.arpa" {
+		t.Fatalf("AllowedHosts after PUT /api/config = %v, want [proxy.home.arpa]", app.Config().AllowedHosts)
 	}
 }

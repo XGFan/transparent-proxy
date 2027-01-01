@@ -29,11 +29,14 @@ type AppConfig struct {
 	Listen  string `yaml:"listen,omitempty"`
 	// ApiKey 非空时所有 /api/* 请求需带 X-Api-Key 头；留空表示不启用鉴权。
 	// 不在 /api/config 中暴露或修改，避免通过 API 泄露/清空。
-	ApiKey   string         `yaml:"api_key,omitempty"`
-	Proxy    ProxyConfig    `yaml:"proxy,omitempty"`
-	Checker  CheckerConfig  `yaml:"checker,omitempty"`
-	Nft      NftConfig      `yaml:"nft,omitempty"`
-	ChnRoute ChnRouteConfig `yaml:"chnroute,omitempty"`
+	ApiKey string `yaml:"api_key,omitempty"`
+	// AllowedHosts lists optional extra hostnames (without port) accepted in the
+	// HTTP Host header on /api/* requests when ApiKey is unset.
+	AllowedHosts []string       `yaml:"allowed_hosts,omitempty"`
+	Proxy        ProxyConfig    `yaml:"proxy,omitempty"`
+	Checker      CheckerConfig  `yaml:"checker,omitempty"`
+	Nft          NftConfig      `yaml:"nft,omitempty"`
+	ChnRoute     ChnRouteConfig `yaml:"chnroute,omitempty"`
 }
 
 type ProxyConfig struct {
@@ -233,6 +236,17 @@ func (c *AppConfig) validate() error {
 	}
 	if c.Checker.OnFailure != "disable" && c.Checker.OnFailure != "keep" {
 		return fmt.Errorf("checker.on_failure must be \"disable\" or \"keep\"")
+	}
+	if len(c.AllowedHosts) > 0 {
+		normalized := make([]string, 0, len(c.AllowedHosts))
+		for _, entry := range c.AllowedHosts {
+			h, ok := normalizeAllowedHost(entry)
+			if !ok {
+				return fmt.Errorf("invalid allowed_hosts entry %q", entry)
+			}
+			normalized = append(normalized, h)
+		}
+		c.AllowedHosts = normalized
 	}
 	return nil
 }

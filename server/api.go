@@ -71,6 +71,8 @@ func decodeJSON(req *http.Request, out any) error {
 func registerAPIRoutes(r *gin.RouterGroup, app *App) {
 	// 鉴权对全部 /api/* 生效（含 GET）；静态资源与 /panel.js 不鉴权。
 	r.Use(apiKeyAuth(app))
+	// 未配 api_key 时校验 Host 属于本地允许列表（防 DNS rebinding），覆盖读写全部路由。
+	r.Use(hostGuard(app))
 	// 写方法额外过 Content-Type / 同源兜底，挡跨站简单请求。
 	r.Use(writeGuard(app))
 
