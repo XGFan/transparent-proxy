@@ -193,6 +193,14 @@ func TestAPI_RuleAdd_Valid(t *testing.T) {
 	if resp.Code != "ok" {
 		t.Errorf("code = %q, want ok", resp.Code)
 	}
+	data := resp.Data.(map[string]any)
+	op := data["operation"].(map[string]any)
+	if op["action"] != "add" {
+		t.Errorf("operation.action = %v, want add", op["action"])
+	}
+	if op["result"] != "applied" {
+		t.Errorf("operation.result = %v, want applied", op["result"])
+	}
 }
 
 func TestAPI_RuleAdd_CIDR(t *testing.T) {
@@ -220,6 +228,49 @@ func TestAPI_RuleRemove_Valid(t *testing.T) {
 	w := doRequest(router, "POST", "/api/rules/remove", `{"ip": "1.2.3.4", "set": "direct_dst"}`)
 	if w.Code != http.StatusOK {
 		t.Fatalf("status code = %d, want 200\nbody: %s", w.Code, w.Body.String())
+	}
+	resp := parseResponse(t, w)
+	if resp.Code != "ok" {
+		t.Errorf("code = %q, want ok", resp.Code)
+	}
+	data := resp.Data.(map[string]any)
+	op := data["operation"].(map[string]any)
+	if op["action"] != "remove" {
+		t.Errorf("operation.action = %v, want remove", op["action"])
+	}
+	if op["result"] != "applied" {
+		t.Errorf("operation.result = %v, want applied", op["result"])
+	}
+}
+
+func TestAPI_RuleMutation_ErrorMessages(t *testing.T) {
+	tests := []struct {
+		name    string
+		path    string
+		wantMsg string
+	}{
+		{"add_nft_error", "/api/rules/add", "add rule failed"},
+		{"remove_nft_error", "/api/rules/remove", "remove rule failed"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			// Skip EnsureSetsExist so nft add/delete element fails with missing set.
+			app := testApp(t)
+			router := testRouter(app)
+
+			w := doRequest(router, "POST", tt.path, `{"ip": "1.2.3.4", "set": "direct_dst"}`)
+			if w.Code != http.StatusInternalServerError {
+				t.Fatalf("status code = %d, want 500\nbody: %s", w.Code, w.Body.String())
+			}
+			resp := parseResponse(t, w)
+			if resp.Code != "internal_error" {
+				t.Errorf("code = %q, want internal_error", resp.Code)
+			}
+			if resp.Message != tt.wantMsg {
+				t.Errorf("message = %q, want %q", resp.Message, tt.wantMsg)
+			}
+		})
 	}
 }
 

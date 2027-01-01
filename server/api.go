@@ -82,8 +82,10 @@ func registerAPIRoutes(r *gin.RouterGroup, app *App) {
 	r.PUT("/checker", func(c *gin.Context) { handleCheckerUpdate(c, app) })
 	r.PUT("/proxy", func(c *gin.Context) { handleProxyUpdate(c, app) })
 	r.GET("/rules", func(c *gin.Context) { handleRules(c, app) })
-	r.POST("/rules/add", func(c *gin.Context) { handleRuleAdd(c, app) })
-	r.POST("/rules/remove", func(c *gin.Context) { handleRuleRemove(c, app) })
+	r.POST("/rules/add", func(c *gin.Context) { handleRuleMutation(c, app, "add", "add rule failed", app.nft.AddToSet) })
+	r.POST("/rules/remove", func(c *gin.Context) {
+		handleRuleMutation(c, app, "remove", "remove rule failed", app.nft.RemoveFromSet)
+	})
 	r.POST("/rules/sync", func(c *gin.Context) { handleRuleSync(c, app) })
 	r.POST("/refresh-route", func(c *gin.Context) { handleRefreshRoute(c, app) })
 }
@@ -270,7 +272,7 @@ func handleRules(c *gin.Context, app *App) {
 	})
 }
 
-func handleRuleAdd(c *gin.Context, app *App) {
+func handleRuleMutation(c *gin.Context, app *App, action, errMsg string, mutate func(setName, element string) error) {
 	var req struct {
 		IP  string `json:"ip"`
 		Set string `json:"set"`
@@ -285,35 +287,12 @@ func handleRuleAdd(c *gin.Context, app *App) {
 		return
 	}
 
-	if err := app.nft.AddToSet(set, ip); err != nil {
-		apiServerError(c, "add rule failed", err)
+	if err := mutate(set, ip); err != nil {
+		apiServerError(c, errMsg, err)
 		return
 	}
 	ruleSet := getRuleSet(app, set)
-	apiOK(c, gin.H{"set": set, "ip": ip, "rule": ruleSet, "operation": gin.H{"action": "add", "result": "applied"}})
-}
-
-func handleRuleRemove(c *gin.Context, app *App) {
-	var req struct {
-		IP  string `json:"ip"`
-		Set string `json:"set"`
-	}
-	if err := decodeJSON(c.Request, &req); err != nil {
-		apiBadRequest(c, "invalid payload", err)
-		return
-	}
-	ip, set, err := validateRuleRequest(req.IP, req.Set, app.Config())
-	if err != nil {
-		apiBadRequest(c, "invalid payload", err)
-		return
-	}
-
-	if err := app.nft.RemoveFromSet(set, ip); err != nil {
-		apiServerError(c, "remove rule failed", err)
-		return
-	}
-	ruleSet := getRuleSet(app, set)
-	apiOK(c, gin.H{"set": set, "ip": ip, "rule": ruleSet, "operation": gin.H{"action": "remove", "result": "applied"}})
+	apiOK(c, gin.H{"set": set, "ip": ip, "rule": ruleSet, "operation": gin.H{"action": action, "result": "applied"}})
 }
 
 func handleRuleSync(c *gin.Context, app *App) {

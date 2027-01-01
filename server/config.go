@@ -126,32 +126,15 @@ func SaveConfig(configPath string, config *AppConfig) (*AppConfig, error) {
 func BuildDefaultConfig() *AppConfig {
 	c := &AppConfig{
 		Version: ConfigVersion,
-		Listen:  DefaultListenAddr,
-		Proxy: ProxyConfig{
-			LanInterface: "br-lan",
-			DefaultPort:  1081,
-			ForcedPort:   1082,
-			SelfMark:     255,
-		},
 		Checker: CheckerConfig{
-			Enabled:          true,
-			Method:           "HEAD",
-			URL:              "http://www.google.com",
-			Timeout:          "10s",
-			Interval:         "30s",
-			FailureThreshold: 3,
-			OnFailure:        "disable",
-			BarkServer:       "https://api.day.app",
-		},
-		Nft: NftConfig{
-			StatePath: DefaultNftStatePath,
-			Sets:      append([]string(nil), requiredSets...),
+			Enabled: true,
+			URL:     "http://www.google.com",
 		},
 		ChnRoute: ChnRouteConfig{
-			AutoRefresh:     true,
-			RefreshInterval: "168h",
+			AutoRefresh: true,
 		},
 	}
+	c.applyDefaults()
 	return c
 }
 
