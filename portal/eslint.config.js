@@ -1,11 +1,11 @@
 import { defineConfig } from 'eslint/config';
-import tseslint from '@typescript-eslint/eslint-plugin/use-at-your-own-risk/raw-plugin';
+import tseslint from 'typescript-eslint';
 import reactHooks from 'eslint-plugin-react-hooks';
 import reactRefresh from 'eslint-plugin-react-refresh';
 
 const tsFiles = ['**/*.{ts,tsx}'];
 
-const tsRecommended = tseslint.flatConfigs['flat/recommended'].map((config) => ({
+const tsRecommended = tseslint.configs.recommended.map((config) => ({
   ...config,
   files: config.files ?? tsFiles,
 }));
